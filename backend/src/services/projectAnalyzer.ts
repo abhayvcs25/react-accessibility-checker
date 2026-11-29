@@ -1,5 +1,6 @@
-import type { AnalyzeIssue, AnalyzeSummary } from '../types/checker.js';
+import type { AdvisoryReport, AnalyzeIssue, AnalyzeSummary } from '../types/checker.js';
 import type { ProjectIndex, ReactSourceLocation } from '../types/reactProject.js';
+import { MODEL_CANDIDATES } from '../ai/config.js';
 import { processProjectIntakeWithAccepted, type ParsedPart, type ProjectIntakeResponse } from './projectIntake.js';
 import { buildProjectIndex } from './reactProjectIndex.js';
 import {
@@ -8,6 +9,14 @@ import {
   type SourceMappingEntry,
 } from './reactStaticProjection.js';
 import { runBareIbmScan } from './checker.js';
+import { runContextualAssessmentJobs } from './contextualAssessmentScheduler.js';
+import { aggregateAdvisoryReport } from './reportAggregation.js';
+import {
+  adaptReactProjectIndex,
+  type ProjectRuleCoverageEntry,
+  type ProjectSchedulingBudget,
+} from './reactProjectAdapter.js';
+import type { ProjectCandidateGroup } from './reactProjectCandidates.js';
 
 export interface ProjectIbmIssue extends AnalyzeIssue {
   inputKind: 'native-html' | 'static-projection';
@@ -42,8 +51,10 @@ export interface ProjectAnalyzeResult {
   manifest: ProjectIntakeResponse;
   index: ProjectIndex;
   ibm: ProjectIbmReport;
-  advisoryReport: null;
-  modelsStatus: 'not_run_in_this_stage';
+  ruleCoverage: ProjectRuleCoverageEntry[];
+  candidateGroups: ProjectCandidateGroup[];
+  budget: ProjectSchedulingBudget;
+  advisoryReport: AdvisoryReport;
 }
 
 function emptySummary(): AnalyzeSummary {
@@ -102,11 +113,13 @@ function matchSourceLocation(
 }
 
 export type BareIbmScanner = typeof runBareIbmScan;
+export type ProjectSchedulerFn = typeof runContextualAssessmentJobs;
 
 export async function analyzeProject(
   parts: ParsedPart[],
   projectLabel: string | null = null,
   scanner: BareIbmScanner = runBareIbmScan,
+  schedulerFn: ProjectSchedulerFn = runContextualAssessmentJobs,
 ): Promise<ProjectAnalyzeResult> {
   const { manifest, acceptedFiles } = await processProjectIntakeWithAccepted(parts, projectLabel);
   const index = await buildProjectIndex(acceptedFiles, manifest.snapshotId);
@@ -196,18 +209,52 @@ export async function analyzeProject(
     manifest.completeness === 'partial' ||
     index.completeness === 'partial';
 
+  const ibm: ProjectIbmReport = {
+    status: hasPartialArtifact ? 'partial' : 'complete',
+    scanCount,
+    pageRoots: projectionResult.pageRoots,
+    skippedRoots: projectionResult.skippedRoots,
+    summary: totalSummary,
+    artifacts,
+  };
+
+  // Prompt 04: Adapt project index + IBM results and schedule six-model batch ONCE
+  const adapted = adaptReactProjectIndex(index, artifacts);
+  const allIbmIssues = artifacts.flatMap((a) => (a.ibmStatus === 'scanned' ? a.issues : []));
+  let aiOutcomes: Parameters<typeof aggregateAdvisoryReport>[1] = [];
+  let aiSchedulerFailed = false;
+
+  try {
+    const execution = await schedulerFn(
+      adapted.adapterResult,
+      manifest.snapshotId ?? '',
+      manifest.projectLabel ?? 'react-project',
+      { sourceKind: 'react-project' },
+    );
+    aiOutcomes = execution.outcomes;
+  } catch {
+    aiSchedulerFailed = true;
+    console.error(
+      '[analyze-project] Contextual AI scheduling failed; IBM accessibility results are unaffected.',
+    );
+  }
+
+  const advisoryReport = aggregateAdvisoryReport(
+    Object.values(MODEL_CANDIDATES),
+    aiOutcomes,
+    allIbmIssues,
+  );
+  if (aiSchedulerFailed) {
+    advisoryReport.status = 'failed';
+  }
+
   return {
     manifest,
     index,
-    ibm: {
-      status: hasPartialArtifact ? 'partial' : 'complete',
-      scanCount,
-      pageRoots: projectionResult.pageRoots,
-      skippedRoots: projectionResult.skippedRoots,
-      summary: totalSummary,
-      artifacts,
-    },
-    advisoryReport: null,
-    modelsStatus: 'not_run_in_this_stage',
+    ibm,
+    ruleCoverage: adapted.ruleCoverage,
+    candidateGroups: adapted.candidateGroups,
+    budget: adapted.budget,
+    advisoryReport,
   };
 }

@@ -188,7 +188,7 @@ function buildCommonAttrs(target: ReactTarget): CommonTargetAttributes {
 }
 
 const RECORD_COMPLETE: RecordCompleteness = { status: 'complete' };
-const MAX_SOURCE_ASSOCIATED_EVIDENCE = 11;
+export const MAX_SOURCE_ASSOCIATED_EVIDENCE = 11;
 
 function sourceLanguage(snapshot: ReactSourceSnapshot): 'jsx' | 'tsx' {
   return /\.tsx$/i.test(snapshot.filename) ? 'tsx' : 'jsx';
@@ -274,7 +274,7 @@ function getTextCompleteness(
   };
 }
 
-function getSourceEvidence(
+export function getSourceEvidence(
   target: ReactTarget,
   omittedAssociatedEvidenceCount: number,
 ) {
@@ -307,7 +307,7 @@ function getSourceEvidence(
   };
 }
 
-function buildEvaluationTarget(
+export function buildEvaluationTarget(
   target: ReactTarget,
   snapshot: ReactSourceSnapshot,
 ): EvaluationTarget {
@@ -466,7 +466,7 @@ function sourceLocatorFor(
   };
 }
 
-function buildAssociatedEvidence(
+export function buildAssociatedEvidence(
   target: ReactTarget,
   snapshot: ReactSourceSnapshot,
 ): AssociatedTargetEvidence[] {

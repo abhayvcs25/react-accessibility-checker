@@ -164,7 +164,7 @@ export interface ContextualAssessmentSchedulerOptions {
   scheduler?: SchedulerPort;
   random?: () => number;
   projectContext?: ProjectContextDocument;
-  sourceKind?: 'html-upload' | 'react-source-file';
+  sourceKind?: 'html-upload' | 'react-source-file' | 'react-project';
 }
 
 interface PreparedTarget {
@@ -667,10 +667,10 @@ function createBatch(
   content: string,
   filename: string,
   assessmentCount: number,
-  sourceKind: 'html-upload' | 'react-source-file',
+  sourceKind: 'html-upload' | 'react-source-file' | 'react-project',
 ): CreateBatchInput {
   const contentHash = hash(content);
-  const isReactSource = sourceKind === 'react-source-file';
+  const isReactSource = sourceKind === 'react-source-file' || sourceKind === 'react-project';
   return {
     projectId: `${sourceKind}:${hash(filename)}`,
     sourceKind,

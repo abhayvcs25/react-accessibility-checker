@@ -57,9 +57,13 @@ export function App() {
     expect(res.status).toBe(200);
     const body = await res.json();
 
-    expect(body.modelsStatus).toBe('not_run_in_this_stage');
-    expect(body.advisoryReport).toBeNull();
-    expect(schedulerSpy).not.toHaveBeenCalled();
+    expect(body.advisoryReport).toBeDefined();
+    expect(body.ruleCoverage).toHaveLength(20);
+    expect(body.budget).toBeDefined();
+    expect(schedulerSpy).toHaveBeenCalledTimes(1);
+    expect(schedulerSpy.mock.calls[0]?.[3]).toEqual(
+      expect.objectContaining({ sourceKind: 'react-project' }),
+    );
 
     expect(body.ibm.scanCount).toBe(2);
     expect(body.ibm.artifacts).toHaveLength(2);
@@ -138,7 +142,7 @@ export function App() {
       },
     ];
 
-    const result = await analyzeProject(parts, 'err-test', fakeScanner);
+    const result = await analyzeProject(parts, 'err-test', fakeScanner, async () => ({ outcomes: [] }));
     expect(result.ibm.scanCount).toBe(1);
     expect(result.ibm.status).toBe('partial');
     expect(result.ibm.artifacts.some((a) => a.ibmStatus === 'error' && a.error === 'Checker crash')).toBe(true);
