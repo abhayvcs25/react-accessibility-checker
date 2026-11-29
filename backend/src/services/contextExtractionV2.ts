@@ -141,7 +141,7 @@ function hasAttribute(element: HtmlElement, name: string): boolean {
   return element.attrs.some((attribute) => attribute.name === name);
 }
 
-function bounded(value: string, limit = MAX_ATTRIBUTE_VALUE_LENGTH): BoundedString {
+function bounded(value: string, limit: number = MAX_ATTRIBUTE_VALUE_LENGTH): BoundedString {
   return { value: value.slice(0, limit), truncated: value.length > limit };
 }
 
@@ -1835,7 +1835,7 @@ function parseIdReferences(value: string | undefined): ParsedIdReferences {
   };
 }
 
-function field(value: string | undefined, limit = MAX_TEXT_LENGTH):
+function field(value: string | undefined, limit: number = MAX_TEXT_LENGTH):
   | { status: 'present'; value: string; truncated: boolean }
   | { status: 'absent' }
   | { status: 'invalid'; raw?: BoundedString; reason: 'empty' } {

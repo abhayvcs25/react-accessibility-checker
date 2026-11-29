@@ -212,3 +212,54 @@ export type ProjectIntakeResponse = {
   }
   omissionReasons: string[]
 }
+
+export type ProjectIndexFileStatus = {
+  relativePath: string
+  status: 'parsed' | 'ignored-non-script' | 'parse-error' | 'omitted'
+  reason: string | null
+  byteLength?: number
+}
+
+export type ProjectImportEdge = {
+  from: string
+  specifier: string
+  resolvedPath: string | null
+  status: 'resolved' | 'unresolved' | 'ambiguous' | 'external' | 'dynamic' | 'rejected-path'
+  cycle: boolean
+  isDynamic: boolean
+  typeOnly?: boolean
+}
+
+export type ProjectComponentReference = {
+  file: string
+  tag: string
+  status: 'resolved' | 'unresolved' | 'ambiguous' | 'external' | 'dynamic' | 'local'
+  targetFile: string | null
+  targetExport: string | null
+}
+
+export type ProjectRouteCandidate = {
+  path: string
+  file: string
+  element: string
+}
+
+export type ProjectIndex = {
+  snapshotId: string | null
+  completeness: 'complete' | 'partial'
+  files: ProjectIndexFileStatus[]
+  parseErrors: Array<{ file: string; line?: number; column?: number; message: string }>
+  imports: ProjectImportEdge[]
+  exports: Array<{ file: string; name: string; localName: string | null; kind: 'named' | 'default' | 'star' }>
+  componentReferences: ProjectComponentReference[]
+  targets: Array<{ projectId: string; kind: string }>
+  limitsHit: string[]
+  aliasConfig: 'available' | 'unavailable'
+  externalImportCount: number
+  routeCandidates: ProjectRouteCandidate[]
+}
+
+export type ProjectIndexResponse = {
+  manifest: ProjectIntakeResponse
+  index: ProjectIndex
+}

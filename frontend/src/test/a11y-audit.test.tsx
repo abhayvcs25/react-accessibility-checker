@@ -32,13 +32,13 @@ describe('Accessibility Audit', () => {
 
   it('should have no accessibility violations in React Source mode', async () => {
     render(<App />)
-    fireEvent.click(screen.getByRole('tab', { name: 'React Source (.jsx, .tsx)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'React Source (.jsx, .tsx)' }))
     expect(await getViolations(document.body)).toEqual([])
   })
 
   it('should have no accessibility violations in Project mode', async () => {
     render(<App />)
-    fireEvent.click(screen.getByRole('tab', { name: 'React Project (folder)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'React Project (folder)' }))
     expect(await getViolations(document.body)).toEqual([])
   })
 })

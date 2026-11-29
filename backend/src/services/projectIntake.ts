@@ -31,8 +31,10 @@ export interface ProjectIntakeResponse {
 
 export interface ParsedPart {
   relativePath: string;
+  /** Retained bytes: at most PROJECT_INTAKE_LIMITS.maxFileBytes of this part. */
   content: Buffer;
-  originalFilename?: string;
+  /** True size of the part as it streamed in, including bytes we did not retain. */
+  byteLength: number;
 }
 
 export function isHostilePath(raw: string): boolean {
@@ -74,11 +76,31 @@ export function normalizePath(raw: string): string | null {
   return normalized;
 }
 
+/** UTF-8 BOM, stripped before the text check so a BOM is not read as binary. */
+const UTF8_BOM = 0xef;
+
+/**
+ * Text-encoding check: NUL or other control bytes (other than tab, newline and
+ * carriage return) in the first 8 KB mean this is a binary file that happens to
+ * carry an allowed extension. We only ever see the retained prefix here, which is
+ * enough because the retained prefix is longer than the window.
+ */
+function isBinaryContent(content: Buffer): boolean {
+  const start = content[0] === UTF8_BOM && content[1] === 0xbb && content[2] === 0xbf ? 3 : 0;
+  const limit = Math.min(content.length, start + 8192);
+  for (let i = start; i < limit; i++) {
+    const byte = content[i]!;
+    if (byte === 0 || (byte <= 0x08) || byte === 0x0b || byte === 0x0c || (byte >= 0x0e && byte <= 0x1f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function classifyFile(
   relativePath: string,
-  content: Buffer,
-): { status: ProjectFileResult['status']; reason: string | null } {
-  const segments = relativePath.split('/');
+  part: ParsedPart,
+): { status: ProjectFileResult['status']; reason: string | null } {  const segments = relativePath.split('/');
   const filename = segments[segments.length - 1] ?? '';
   const ext = filename.includes('.') ? filename.slice(filename.lastIndexOf('.')) : '';
 
@@ -93,15 +115,18 @@ export function classifyFile(
   }
 
   if (isConfigFile(filename)) {
-    if (content.length > 100_000) {
+    if (part.byteLength > PROJECT_INTAKE_LIMITS.maxConfigFileBytes) {
       return { status: 'ignored', reason: 'config-too-large' };
     }
     return { status: 'accepted', reason: null };
   }
 
   if (isAllowedExtension(ext)) {
-    if (content.length > PROJECT_INTAKE_LIMITS.maxFileBytes) {
+    if (part.byteLength > PROJECT_INTAKE_LIMITS.maxFileBytes) {
       return { status: 'rejected', reason: 'file-too-large' };
+    }
+    if (isBinaryContent(part.content)) {
+      return { status: 'ignored', reason: 'binary-content' };
     }
     return { status: 'accepted', reason: null };
   }
@@ -123,10 +148,23 @@ export function computeSnapshotId(
   return createHash('sha256').update(parts.join('')).digest('hex');
 }
 
+export interface ProjectIntakeWithAccepted {
+  manifest: ProjectIntakeResponse;
+  acceptedFiles: Array<{ relativePath: string; content: Buffer }>;
+}
+
 export async function processProjectIntake(
   parts: ParsedPart[],
   projectLabel: string | null,
 ): Promise<ProjectIntakeResponse> {
+  const { manifest } = await processProjectIntakeWithAccepted(parts, projectLabel);
+  return manifest;
+}
+
+export async function processProjectIntakeWithAccepted(
+  parts: ParsedPart[],
+  projectLabel: string | null,
+): Promise<ProjectIntakeWithAccepted> {
   const omissionReasons: string[] = [];
   let totalAcceptedBytes = 0;
   let acceptedCount = 0;
@@ -145,9 +183,9 @@ export async function processProjectIntake(
     const normalized = normalizePath(part.relativePath);
     if (!normalized) {
       files.push({
-        relativePath: part.relativePath,
+        relativePath: part.relativePath.slice(0, PROJECT_INTAKE_LIMITS.maxRelativePathLength),
         status: 'rejected',
-        byteLength: part.content.length,
+        byteLength: part.byteLength,
         reason: 'invalid-path',
       });
       continue;
@@ -157,14 +195,14 @@ export async function processProjectIntake(
       files.push({
         relativePath: normalized,
         status: 'rejected',
-        byteLength: part.content.length,
+        byteLength: part.byteLength,
         reason: 'duplicate-path',
       });
       continue;
     }
     seenPaths.add(normalized);
 
-    const { status, reason } = classifyFile(normalized, part.content);
+    const { status, reason } = classifyFile(normalized, part);
 
     if (status === 'accepted') {
       if (acceptedCount >= PROJECT_INTAKE_LIMITS.maxAcceptedFiles) {
@@ -172,22 +210,22 @@ export async function processProjectIntake(
         files.push({
           relativePath: normalized,
           status: 'ignored',
-          byteLength: part.content.length,
+          byteLength: part.byteLength,
           reason: 'accepted-file-cap',
         });
         continue;
       }
-      if (totalAcceptedBytes + part.content.length > PROJECT_INTAKE_LIMITS.maxTotalAcceptedBytes) {
+      if (totalAcceptedBytes + part.byteLength > PROJECT_INTAKE_LIMITS.maxTotalAcceptedBytes) {
         omissionReasons.push('total-byte-cap');
         files.push({
           relativePath: normalized,
           status: 'ignored',
-          byteLength: part.content.length,
+          byteLength: part.byteLength,
           reason: 'total-byte-cap',
         });
         continue;
       }
-      totalAcceptedBytes += part.content.length;
+      totalAcceptedBytes += part.byteLength;
       acceptedCount++;
       acceptedFiles.push({ relativePath: normalized, content: part.content });
     }
@@ -195,7 +233,7 @@ export async function processProjectIntake(
     files.push({
       relativePath: normalized,
       status,
-      byteLength: part.content.length,
+      byteLength: part.byteLength,
       reason,
     });
   }
@@ -215,7 +253,7 @@ export async function processProjectIntake(
     ? projectLabel.slice(0, PROJECT_INTAKE_LIMITS.maxProjectLabelLength)
     : null;
 
-  return {
+  const manifest: ProjectIntakeResponse = {
     snapshotId,
     projectLabel: boundedLabel,
     completeness: omissionReasons.length === 0 && uninspectedCount === 0 ? 'complete' : 'partial',
@@ -229,4 +267,6 @@ export async function processProjectIntake(
     },
     omissionReasons: [...new Set(omissionReasons)],
   };
+
+  return { manifest, acceptedFiles };
 }

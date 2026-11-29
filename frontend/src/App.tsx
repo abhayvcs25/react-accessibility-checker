@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, Suspense, lazy } from 'react'
+import { useRef, useState, Suspense, lazy } from 'react'
 import { ModeSelector } from './components/ModeSelector'
 import { FilePicker } from './components/FilePicker'
 import { FileDetails } from './components/FileDetails'
@@ -10,9 +10,8 @@ const SourceReport = lazy(() => import('./components/SourceReport').then(m => ({
 const ProjectManifest = lazy(() => import('./components/ProjectManifest').then(m => ({ default: m.ProjectManifest })))
 const ProjectFolderPicker = lazy(() => import('./components/ProjectFolderPicker').then(m => ({ default: m.ProjectFolderPicker })))
 
-import { type AnalyzeResponse, type SourceAnalyzeResponse, type SelectionState, type Mode, type ProjectIntakeResponse, EMPTY_STATE } from './types'
+import { type AnalyzeResponse, type SourceAnalyzeResponse, type SelectionState, type Mode, type ProjectIntakeResponse, type ProjectIndex, type ProjectIndexResponse, EMPTY_STATE } from './types'
 import './App.css'
-
 
 
 function App() {
@@ -21,6 +20,7 @@ function App() {
   const [report, setReport] = useState<AnalyzeResponse | null>(null)
   const [sourceReport, setSourceReport] = useState<SourceAnalyzeResponse | null>(null)
   const [projectManifest, setProjectManifest] = useState<ProjectIntakeResponse | null>(null)
+  const [projectIndex, setProjectIndex] = useState<ProjectIndex | null>(null)
   const [selectedProjectFiles, setSelectedProjectFiles] = useState<File[]>([])
   const [projectLabel, setProjectLabel] = useState<string | null>(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -37,21 +37,23 @@ function App() {
     setReport(null)
     setSourceReport(null)
     setProjectManifest(null)
+    setProjectIndex(null)
     setSelectedProjectFiles([])
     setProjectLabel(null)
     setAnalysisCancelled(false)
     setAnalysisError(null)
   }
 
-  // Clear previous reports when a new file is selected
-  useEffect(() => {
-    if (selection.status === 'selected') {
+  function handleSelectionChange(next: SelectionState | ((prev: SelectionState) => SelectionState)) {
+    setSelection(next)
+    const resolved = typeof next === 'function' ? next(selection) : next
+    if (resolved.status === 'selected') {
       setReport(null)
       setSourceReport(null)
       setAnalysisError(null)
       setAnalysisCancelled(false)
     }
-  }, [selection.status])
+  }
 
   function handleModeSwitch(newMode: Mode) {
     if (newMode === mode) return
@@ -62,6 +64,7 @@ function App() {
     setReport(null)
     setSourceReport(null)
     setProjectManifest(null)
+    setProjectIndex(null)
     setSelectedProjectFiles([])
     setProjectLabel(null)
     setAnalysisCancelled(false)
@@ -189,14 +192,19 @@ function App() {
         return manifestEntry?.status === 'accepted'
       })
 
+      if (filesToSend.length === 0) {
+        setAnalysisError('No accepted React or HTML files found in the selected folder.')
+        return
+      }
+
       for (const file of filesToSend) {
         const relativePath = file.webkitRelativePath?.trim() || file.name
         formData.append('files', file, relativePath)
       }
 
-      console.log(`[project-intake] Uploading ${filesToSend.length} files to /api/project-intake...`)
+      console.log(`[project-index] Uploading ${filesToSend.length} files to /api/project-index...`)
 
-      const response = await fetch('http://localhost:3001/api/project-intake', {
+      const response = await fetch('http://localhost:3001/api/project-index', {
         method: 'POST',
         body: formData,
         signal: controller.signal,
@@ -220,9 +228,14 @@ function App() {
 
       if (currentReadId !== readId.current) return
 
-      const serverManifest = payload as ProjectIntakeResponse
-      setProjectManifest(serverManifest)
-      console.log('[project-intake] Server response:', serverManifest)
+      const data = payload as Partial<ProjectIndexResponse>
+      if (!data || !data.manifest || !data.index) {
+        setAnalysisError('The backend returned an unexpected project index response.')
+        return
+      }
+      setProjectManifest(data.manifest)
+      setProjectIndex(data.index)
+      console.log('[project-index] Server response:', data)
     } catch {
       if (controller.signal.aborted) {
         if (currentReadId === readId.current) {
@@ -279,12 +292,7 @@ function App() {
       </header>
 
       <section className="workspace" aria-labelledby="page-title">
-        <ModeSelector
-          mode={mode}
-          onModeChange={handleModeSwitch}
-          analysisController={analysisController}
-          readId={readId}
-        />
+        <ModeSelector mode={mode} onModeChange={handleModeSwitch} />
 
         <div className="intro">
           <p className="eyebrow">
@@ -326,7 +334,7 @@ function App() {
                   </p>
                 </div>
               </div>
-              <FilePicker mode={mode} selection={selection} setSelection={setSelection} />
+              <FilePicker mode={mode} selection={selection} setSelection={handleSelectionChange} />
               <p className="privacy-note">
                 <span className="privacy-dot" aria-hidden="true" />
                 {mode === 'html'
@@ -351,21 +359,19 @@ function App() {
               <ProjectFolderPicker
                 projectManifest={projectManifest}
                 setProjectManifest={setProjectManifest}
+                setProjectIndex={setProjectIndex}
                 selectedProjectFiles={selectedProjectFiles}
                 setSelectedProjectFiles={setSelectedProjectFiles}
                 projectLabel={projectLabel}
                 setProjectLabel={setProjectLabel}
                 setAnalysisCancelled={setAnalysisCancelled}
                 setAnalysisError={setAnalysisError}
-                analysisController={analysisController}
-                readId={readId}
-                onProjectIntake={handleProjectIntake}
               />
             </Suspense>
 
             {projectManifest && projectManifest.files.length > 0 && (
               <Suspense fallback={<div className="loading-placeholder">Loading manifest…</div>}>
-                <ProjectManifest manifest={projectManifest} />
+                <ProjectManifest manifest={projectManifest} index={projectIndex} />
               </Suspense>
             )}
 

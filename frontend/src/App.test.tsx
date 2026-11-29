@@ -79,32 +79,32 @@ describe('App Component - Mode Switching', () => {
   beforeEach(() => {
   });
 
-  it('renders mode selector with three tabs', () => {
+  it('renders mode selector with three buttons', () => {
     render(<App />);
-    expect(screen.getByRole('tab', { name: 'HTML Document (.html)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'React Source (.jsx, .tsx)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'React Project (folder)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'HTML Document (.html)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'React Source (.jsx, .tsx)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'React Project (folder)' })).toBeInTheDocument();
   });
 
   it('defaults to HTML mode', () => {
     render(<App />);
-    const htmlTab = screen.getByRole('tab', { name: 'HTML Document (.html)' });
-    expect(htmlTab).toHaveAttribute('aria-selected', 'true');
+    const htmlBtn = screen.getByRole('button', { name: 'HTML Document (.html)' });
+    expect(htmlBtn).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('switches mode when tab clicked', () => {
+  it('switches mode when button clicked', () => {
     render(<App />);
-    const reactTab = screen.getByRole('tab', { name: 'React Source (.jsx, .tsx)' });
-    fireEvent.click(reactTab);
-    expect(reactTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'HTML Document (.html)' })).toHaveAttribute('aria-selected', 'false');
+    const reactBtn = screen.getByRole('button', { name: 'React Source (.jsx, .tsx)' });
+    fireEvent.click(reactBtn);
+    expect(reactBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'HTML Document (.html)' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('clears state when switching modes', () => {
     render(<App />);
     // Select HTML mode, then switch to React mode
-    const reactTab = screen.getByRole('tab', { name: 'React Source (.jsx, .tsx)' });
-    fireEvent.click(reactTab);
+    const reactBtn = screen.getByRole('button', { name: 'React Source (.jsx, .tsx)' });
+    fireEvent.click(reactBtn);
     expect(screen.getByText('Choose a React .jsx or .tsx file')).toBeInTheDocument();
   });
 });
@@ -127,8 +127,8 @@ describe('App Component - React Source File Selection', () => {
 
   it('shows file picker for React mode', async () => {
     render(<App />);
-    const reactTab = screen.getByRole('tab', { name: 'React Source (.jsx, .tsx)' });
-    fireEvent.click(reactTab);
+    const reactBtn = screen.getByRole('button', { name: 'React Source (.jsx, .tsx)' });
+    fireEvent.click(reactBtn);
 
     expect(screen.getByText('Choose a React .jsx or .tsx file')).toBeInTheDocument();
     expect(screen.getByText('Select a .jsx or .tsx source file from your device.')).toBeInTheDocument();
@@ -142,8 +142,8 @@ describe('App Component - Project Folder Selection', () => {
 
   it('shows project folder picker', async () => {
     render(<App />);
-    const projectTab = screen.getByRole('tab', { name: 'React Project (folder)' });
-    fireEvent.click(projectTab);
+    const projectBtn = screen.getByRole('button', { name: 'React Project (folder)' });
+    fireEvent.click(projectBtn);
 
     // Wait for lazy-loaded ProjectFolderPicker to render
     await screen.findByText('Choose a React project folder');

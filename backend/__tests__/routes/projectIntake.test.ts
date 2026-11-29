@@ -207,4 +207,75 @@ describe('POST /api/project-intake', () => {
     expect(body.omissionReasons).toContain('accepted-file-cap');
     expect(body.snapshotId).not.toBeNull();
   });
+
+  it('reports one oversized file as a file-level rejection instead of failing the whole project', async () => {
+    const oversized = 'x'.repeat(PROJECT_INTAKE_LIMITS.maxFileBytes + 1000);
+    const form = new FormData();
+    form.append('files', new Blob([oversized]), 'src/Huge.tsx');
+    form.append('files', new Blob(['export const App = () => <div>ok</div>;']), 'src/App.tsx');
+
+    const res = await fetch(`${baseUrl}/api/project-intake`, { method: 'POST', body: form });
+
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain('xxxxxxxxxx');
+    const body = JSON.parse(text);
+    expect(body.counts.accepted).toBe(1);
+
+    const huge = body.files.find((f: { relativePath: string }) => f.relativePath === 'src/Huge.tsx');
+    expect(huge.status).toBe('rejected');
+    expect(huge.reason).toBe('file-too-large');
+    expect(huge.byteLength).toBe(oversized.length);
+  });
+
+  it('uses the explicit relativePath field of a part when the filename was flattened', async () => {
+    const form = new FormData();
+    form.append('relativePath', 'src/components/Button.tsx');
+    form.append('files', new Blob(['export const Button = () => <button>Go</button>;']), 'Button.tsx');
+
+    const res = await fetch(`${baseUrl}/api/project-intake`, { method: 'POST', body: form });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.files[0].relativePath).toBe('src/components/Button.tsx');
+    expect(body.files[0].status).toBe('accepted');
+  });
+
+  it('ignores binary bytes in an allowed extension and keeps them out of the snapshot', async () => {
+    const binary = new Uint8Array([0x65, 0x78, 0x70, 0x6f, 0x72, 0x74, 0x00, 0x01, 0x02]);
+    const text = 'export const App = () => <div>ok</div>;';
+
+    const mixed = new FormData();
+    mixed.append('files', new Blob([binary]), 'src/blob.ts');
+    mixed.append('files', new Blob([text]), 'src/App.tsx');
+    const mixedRes = await fetch(`${baseUrl}/api/project-intake`, { method: 'POST', body: mixed });
+    expect(mixedRes.status).toBe(200);
+    const mixedBody = await mixedRes.json();
+
+    const blobEntry = mixedBody.files.find((f: { relativePath: string }) => f.relativePath === 'src/blob.ts');
+    expect(blobEntry.status).toBe('ignored');
+    expect(blobEntry.reason).toBe('binary-content');
+    expect(mixedBody.counts.accepted).toBe(1);
+
+    const textOnly = new FormData();
+    textOnly.append('files', new Blob([text]), 'src/App.tsx');
+    const textOnlyRes = await fetch(`${baseUrl}/api/project-intake`, { method: 'POST', body: textOnly });
+    const textOnlyBody = await textOnlyRes.json();
+    expect(mixedBody.snapshotId).toBe(textOnlyBody.snapshotId);
+  });
+
+  it('returns 413 when the multipart stream passes the documented transport ceiling', async () => {
+    const chunk = 'y'.repeat(PROJECT_INTAKE_LIMITS.maxFileBytes);
+    const fileCount = Math.ceil(PROJECT_INTAKE_LIMITS.multipartTransportCeiling / PROJECT_INTAKE_LIMITS.maxFileBytes) + 1;
+    const form = new FormData();
+    for (let i = 0; i < fileCount; i++) {
+      form.append('files', new Blob([chunk]), `src/Big${i}.tsx`);
+    }
+
+    const res = await fetch(`${baseUrl}/api/project-intake`, { method: 'POST', body: form });
+
+    expect(res.status).toBe(413);
+    const body = await res.json();
+    expect(body.code).toBe('PAYLOAD_TOO_LARGE');
+  });
 });

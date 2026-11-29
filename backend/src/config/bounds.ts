@@ -27,6 +27,9 @@ export const BOUNDS = {
   /** Maximum file size in bytes for project intake */
   maxFileBytes: 512_000,
 
+  /** Maximum config file size in bytes (tsconfig.json, jsconfig.json) */
+  maxConfigFileBytes: 100_000,
+
   /** Maximum relative path length */
   maxRelativePathLength: 240,
 

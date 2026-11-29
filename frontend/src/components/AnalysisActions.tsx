@@ -24,7 +24,11 @@ export function AnalysisActions({ isAnalyzing, onAnalyze, onCancel, mode, disabl
           onClick={onAnalyze}
           disabled={disabled}
         >
-          {mode === 'html' ? 'Analyze HTML' : 'Analyze React source'}
+          {mode === 'html'
+            ? 'Analyze HTML'
+            : mode === 'react'
+              ? 'Analyze React source'
+              : 'Build file manifest'}
         </button>
       )}
     </div>

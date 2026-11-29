@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import * as aChecker from 'accessibility-checker'
-import type { AnalyzeIssue, AnalyzeResponse } from '../types/checker.js'
+import type { AnalyzeIssue, AnalyzeResponse, AnalyzeSummary } from '../types/checker.js'
 import type { ProjectContextDocument } from '../types/contextProject.js'
 import type { ContextAdapterResult } from '../types/contextV2.js'
 import { MODEL_CANDIDATES } from '../ai/config.js'
@@ -316,6 +316,61 @@ export function analyzeHtml(
     }
     setCache(cacheKey, response)
     return response
+  })
+}
+
+/**
+ * Runs only the IBM Equal Access compliance scan on an HTML string using the
+ * shared configuration and single-flight queue. Does not extract V2 context
+ * or schedule contextual AI models.
+ */
+export function runBareIbmScan(
+  html: string,
+  labelPrefix = 'project-scan',
+): Promise<{ summary: AnalyzeSummary; issues: AnalyzeIssue[] }> {
+  if (closePromise) {
+    return Promise.reject(
+      new Error('The IBM accessibility checker is shutting down.'),
+    )
+  }
+
+  return enqueue(async () => {
+    await ensureConfiguration()
+    const label = `${labelPrefix}-${randomUUID()}`
+    const result = await aChecker.getCompliance(html, label)
+    const report = result.report
+
+    if (!('results' in report) || !Array.isArray(report.results)) {
+      throw new Error('IBM accessibility checker returned an invalid report.')
+    }
+
+    const counts = report.summary?.counts
+    const violations = getCount(counts?.violation)
+    const potentialViolations = getCount(counts?.potentialviolation)
+    const recommendations = getCount(counts?.recommendation)
+    const potentialRecommendations = getCount(counts?.potentialrecommendation)
+    const manual = getCount(counts?.manual)
+
+    const issues = report.results
+      .filter((issue) => issue.value[1] !== 'PASS')
+      .map(normalizeIssue)
+
+    return {
+      summary: {
+        total:
+          violations +
+          potentialViolations +
+          recommendations +
+          potentialRecommendations +
+          manual,
+        violations,
+        potentialViolations,
+        recommendations,
+        potentialRecommendations,
+        manual,
+      },
+      issues,
+    }
   })
 }
 

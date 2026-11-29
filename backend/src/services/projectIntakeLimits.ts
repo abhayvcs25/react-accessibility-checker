@@ -16,6 +16,7 @@ export const PROJECT_INTAKE_LIMITS = {
   maxAcceptedFiles: BOUNDS.maxAcceptedFiles,
   maxInspectedFiles: BOUNDS.maxInspectedFiles,
   maxFileBytes: BOUNDS.maxFileBytes,
+  maxConfigFileBytes: BOUNDS.maxConfigFileBytes,
   maxTotalAcceptedBytes: BOUNDS.maxTotalAcceptedBytes,
   maxRelativePathLength: BOUNDS.maxRelativePathLength,
   maxPathSegments: BOUNDS.maxPathSegments,

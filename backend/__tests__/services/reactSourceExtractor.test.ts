@@ -3,12 +3,18 @@ import { extractReactSourceTargets } from '../../src/services/reactSourceExtract
 
 describe('extractReactSourceTargets', () => {
   describe('File validation and bounds', () => {
-    it('accepts valid .jsx and .tsx filenames', () => {
+    it('accepts .jsx, .tsx, .js, and .ts filenames', () => {
       const jsxResult = extractReactSourceTargets('<button>Click</button>', 'Button.jsx');
       expect(jsxResult.status).toBe('available');
 
       const tsxResult = extractReactSourceTargets('<button>Click</button>', 'Button.tsx');
       expect(tsxResult.status).toBe('available');
+
+      const jsResult = extractReactSourceTargets('export const x = 1;', 'index.js');
+      expect(jsResult.status).toBe('available');
+
+      const tsResult = extractReactSourceTargets('export const x: number = 1;', 'index.ts');
+      expect(tsResult.status).toBe('available');
     });
 
     it('rejects unsupported extensions with code invalid-extension', () => {
@@ -18,11 +24,8 @@ describe('extractReactSourceTargets', () => {
         expect(htmlResult.code).toBe('invalid-extension');
       }
 
-      const jsResult = extractReactSourceTargets('const x = 1;', 'index.js');
-      expect(jsResult.status).toBe('error');
-
-      const tsResult = extractReactSourceTargets('const x: number = 1;', 'index.ts');
-      expect(tsResult.status).toBe('error');
+      const cssResult = extractReactSourceTargets('body { color: red; }', 'style.css');
+      expect(cssResult.status).toBe('error');
     });
 
     it('rejects filenames that exceed the report metadata bound', () => {

@@ -114,7 +114,6 @@ export type {
   ReactSnapshotCompleteness,
   ReactSourceSnapshot,
   ReactSourceExtractionResult,
-  ReactSourceAdapter,
 } from './reactSource.js';
 
 // AI/Advisory types (already in checker.ts but re-exported for clarity)

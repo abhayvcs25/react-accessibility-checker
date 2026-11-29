@@ -375,4 +375,6 @@ export interface AnalyzeResponse {
 /** Standard error response body. */
 export interface ErrorResponse {
   error: string;
+  code?: string;
+  details?: unknown;
 }

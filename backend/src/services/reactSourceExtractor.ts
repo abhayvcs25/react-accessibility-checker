@@ -735,11 +735,11 @@ export function extractReactSourceTargets(
   }
 
   // --- Validate extension ---
-  if (!/\.(jsx|tsx)$/i.test(filename)) {
+  if (!/\.(jsx|tsx|js|ts)$/i.test(filename)) {
     return {
       status: 'error',
       code: 'invalid-extension',
-      message: 'Only .jsx and .tsx files are supported for source analysis.',
+      message: 'Only .jsx, .tsx, .js, and .ts files are supported for source analysis.',
     };
   }
 

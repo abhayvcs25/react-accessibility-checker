@@ -1,11 +1,16 @@
 import { formatFileSize } from '../utils'
-import { type ProjectIntakeResponse, type ProjectFileManifest } from '../types'
+import { type ProjectIntakeResponse, type ProjectFileManifest, type ProjectIndex } from '../types'
 
 interface ProjectManifestProps {
   manifest: ProjectIntakeResponse
+  index?: ProjectIndex | null
 }
 
-export function ProjectManifest({ manifest }: ProjectManifestProps) {
+export function ProjectManifest({ manifest, index }: ProjectManifestProps) {
+  const parsedCount = index?.files.filter((f) => f.status === 'parsed').length ?? 0
+  const unresolvedCount = index?.imports.filter((e) => e.status === 'unresolved' || e.status === 'ambiguous').length ?? 0
+  const cycleCount = index?.imports.filter((e) => e.cycle).length ?? 0
+
   return (
     <div className="project-manifest-summary">
       <div className="manifest-counts">
@@ -39,6 +44,19 @@ export function ProjectManifest({ manifest }: ProjectManifestProps) {
         <p className="partial-notice">
           Incomplete: {manifest.omissionReasons.join(', ')}
         </p>
+      )}
+      {index && (
+        <div className="project-index-summary">
+          <h4>Cross-file index ({index.completeness})</h4>
+          <p className="picker-copy">
+            Parsed: {parsedCount} &middot; Imports: {index.imports.length} ({unresolvedCount} unresolved, {index.externalImportCount} external, {cycleCount} cyclic) &middot; Alias config: {index.aliasConfig} &middot; Component refs: {index.componentReferences.length} &middot; JSX targets: {index.targets.length} &middot; Route candidates: {index.routeCandidates.length}
+          </p>
+          {index.parseErrors.length > 0 && (
+            <p className="partial-notice">
+              Parse errors ({index.parseErrors.length}): {index.parseErrors.map((e) => e.file).join(', ')}
+            </p>
+          )}
+        </div>
       )}
       <details className="manifest-file-list">
         <summary>File list ({manifest.files.length})</summary>

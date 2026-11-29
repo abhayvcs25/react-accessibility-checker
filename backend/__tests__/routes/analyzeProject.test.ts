@@ -1,0 +1,147 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { errorHandler } from '../../src/middleware/errorHandler.js';
+import analyzeProjectRouter from '../../src/routes/analyzeProject.js';
+import { analyzeProject } from '../../src/services/projectAnalyzer.js';
+import { runBareIbmScan } from '../../src/services/checker.js';
+import * as schedulerService from '../../src/services/contextualAssessmentScheduler.js';
+
+describe('POST /api/analyze-project (Prompt 03)', () => {
+  let server: Server;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    const app = express();
+    app.use(analyzeProjectRouter);
+    app.use(errorHandler);
+
+    server = createServer(app);
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+  });
+
+  it('scans native HTML and static JSX projection through real accessibility-checker without calling scheduler or passing raw JSX', async () => {
+    const schedulerSpy = vi.spyOn(schedulerService, 'runContextualAssessmentJobs');
+
+    const form = new FormData();
+    const appSource = `import React from 'react';
+export function App() {
+  return (
+    <main className="app">
+      <img src="/a.png" />
+    </main>
+  );
+}`;
+    const htmlSource = `<!DOCTYPE html><html lang="en"><head><title>Native</title></head><body><main><img src="/b.png"></main></body></html>`;
+
+    form.append('files', new Blob([appSource]), 'src/App.tsx');
+    form.append('files', new Blob([htmlSource]), 'public/index.html');
+
+    const res = await fetch(`${baseUrl}/api/analyze-project`, {
+      method: 'POST',
+      body: form,
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body.modelsStatus).toBe('not_run_in_this_stage');
+    expect(body.advisoryReport).toBeNull();
+    expect(schedulerSpy).not.toHaveBeenCalled();
+
+    expect(body.ibm.scanCount).toBe(2);
+    expect(body.ibm.artifacts).toHaveLength(2);
+
+    const nativeArtifact = body.ibm.artifacts.find((a: { inputKind: string }) => a.inputKind === 'native-html');
+    const projArtifact = body.ibm.artifacts.find((a: { inputKind: string }) => a.inputKind === 'static-projection');
+
+    expect(nativeArtifact).toBeDefined();
+    expect(nativeArtifact.id).toBe('public/index.html');
+    expect(nativeArtifact.ibmStatus).toBe('scanned');
+
+    expect(projArtifact).toBeDefined();
+    expect(projArtifact.file).toBe('src/App.tsx');
+    expect(projArtifact.shell).toBe('generated');
+    expect(projArtifact.ibmStatus).toBe('scanned');
+
+    // If IBM reported an img alt issue on the projection, verify sourceMapping points to src/App.tsx
+    const mappedIssue = projArtifact.issues.find(
+      (i: { sourceMapping: string }) => i.sourceMapping === 'available',
+    );
+    if (mappedIssue) {
+      expect(mappedIssue.sourceLocation.file).toBe('src/App.tsx');
+      expect(typeof mappedIssue.sourceLocation.startLine).toBe('number');
+    }
+
+    // Also verify via analyzeProject + scanner wrapper that raw JSX never enters getCompliance
+    const scannerSpy = vi.fn(runBareIbmScan);
+    await analyzeProject(
+      [
+        { relativePath: 'src/App.tsx', content: Buffer.from(appSource), byteLength: appSource.length },
+        { relativePath: 'public/index.html', content: Buffer.from(htmlSource), byteLength: htmlSource.length },
+      ],
+      'verify-html-input',
+      scannerSpy,
+    );
+    expect(scannerSpy).toHaveBeenCalledTimes(2);
+    for (const call of scannerSpy.mock.calls) {
+      const htmlArg = String(call[0]);
+      expect(htmlArg).not.toContain('className=');
+      expect(htmlArg).not.toContain('import ');
+    }
+
+    schedulerSpy.mockRestore();
+  });
+
+  it('marks throwing artifact as ibmStatus error while returning remaining scanned artifacts', async () => {
+    let callNum = 0;
+    const fakeScanner = async (_html: string) => {
+      callNum++;
+      if (callNum === 1) {
+        throw new Error('Checker crash');
+      }
+      return {
+        summary: {
+          total: 0,
+          violations: 0,
+          potentialViolations: 0,
+          recommendations: 0,
+          potentialRecommendations: 0,
+          manual: 0,
+        },
+        issues: [],
+      };
+    };
+
+    const parts = [
+      {
+        relativePath: 'public/index.html',
+        content: Buffer.from('<!DOCTYPE html><html><body><h1>Hi</h1></body></html>'),
+        byteLength: 52,
+      },
+      {
+        relativePath: 'src/App.tsx',
+        content: Buffer.from('export const App = () => <main><button>Go</button></main>;'),
+        byteLength: 58,
+      },
+    ];
+
+    const result = await analyzeProject(parts, 'err-test', fakeScanner);
+    expect(result.ibm.scanCount).toBe(1);
+    expect(result.ibm.status).toBe('partial');
+    expect(result.ibm.artifacts.some((a) => a.ibmStatus === 'error' && a.error === 'Checker crash')).toBe(true);
+    expect(result.ibm.artifacts.some((a) => a.ibmStatus === 'scanned')).toBe(true);
+  });
+});
