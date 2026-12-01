@@ -10,13 +10,20 @@ export function AnalysisActions({ isAnalyzing, onAnalyze, onCancel, mode, disabl
   return (
     <div className="analysis-actions">
       {isAnalyzing ? (
-        <button
-          className="button button-secondary"
-          type="button"
-          onClick={onCancel}
-        >
-          Stop waiting
-        </button>
+        <>
+          {mode === 'project' && (
+            <button className="button button-primary" type="button" disabled>
+              Analyze project
+            </button>
+          )}
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={onCancel}
+          >
+            Stop waiting
+          </button>
+        </>
       ) : (
         <button
           className="button button-primary"
@@ -28,7 +35,7 @@ export function AnalysisActions({ isAnalyzing, onAnalyze, onCancel, mode, disabl
             ? 'Analyze HTML'
             : mode === 'react'
               ? 'Analyze React source'
-              : 'Build file manifest'}
+              : 'Analyze project'}
         </button>
       )}
     </div>

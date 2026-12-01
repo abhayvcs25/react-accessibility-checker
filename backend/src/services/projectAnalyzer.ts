@@ -17,6 +17,7 @@ import {
   type ProjectSchedulingBudget,
 } from './reactProjectAdapter.js';
 import type { ProjectCandidateGroup } from './reactProjectCandidates.js';
+import { buildProjectFixingPrompt } from './projectFixingPrompt.js';
 
 export interface ProjectIbmIssue extends AnalyzeIssue {
   inputKind: 'native-html' | 'static-projection';
@@ -247,6 +248,13 @@ export async function analyzeProject(
   if (aiSchedulerFailed) {
     advisoryReport.status = 'failed';
   }
+  advisoryReport.fixingPrompt = buildProjectFixingPrompt({
+    manifest,
+    index,
+    ibm,
+    ruleCoverage: adapted.ruleCoverage,
+    advisoryReport,
+  });
 
   return {
     manifest,

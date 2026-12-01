@@ -4,6 +4,7 @@ import { getAdvisoryStatusMessage, getEmptyAssessmentMessage, getEquivalentModel
 
 interface AdvisoryReportProps {
   advisoryReport: AdvisoryReport
+  showFixingPrompt?: boolean
 }
 
 function formatStatus(status: string): string {
@@ -44,7 +45,10 @@ function getEmptyPromptMessage(report: AdvisoryReport): string {
   return 'No prompt was generated because there are no validated actionable advisory findings.'
 }
 
-export function AdvisoryReport({ advisoryReport }: AdvisoryReportProps) {
+export function AdvisoryReport({
+  advisoryReport,
+  showFixingPrompt = true,
+}: AdvisoryReportProps) {
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
 
   const completedAndFailedModels = advisoryReport.models.filter(
@@ -300,36 +304,38 @@ export function AdvisoryReport({ advisoryReport }: AdvisoryReportProps) {
         </ol>
       )}
 
-      <section className="fixing-prompt" aria-labelledby="fixing-prompt-title">
-        <div className="fixing-prompt-heading">
-          <h4 id="fixing-prompt-title">Consolidated fixing prompt</h4>
-          {advisoryReport.fixingPrompt && (
-            <button className="button button-secondary" type="button" onClick={handleCopyPrompt}>
-              Copy prompt
-            </button>
-          )}
-        </div>
-        <p>
-          This prompt is read-only here. Your external coding assistant decides whether to make
-          edits; this application never changes project files.
-        </p>
-        {advisoryReport.fixingPrompt ? (
-          <pre className="fixing-prompt-content">{advisoryReport.fixingPrompt}</pre>
-        ) : (
-          <p className="empty-findings">{getEmptyPromptMessage(advisoryReport)}</p>
-        )}
-        {advisoryReport.omittedPromptFindingCount > 0 && (
+      {showFixingPrompt && (
+        <section className="fixing-prompt" aria-labelledby="fixing-prompt-title">
+          <div className="fixing-prompt-heading">
+            <h4 id="fixing-prompt-title">Consolidated fixing prompt</h4>
+            {advisoryReport.fixingPrompt && (
+              <button className="button button-secondary" type="button" onClick={handleCopyPrompt}>
+                Copy prompt
+              </button>
+            )}
+          </div>
           <p>
-            {advisoryReport.omittedPromptFindingCount} additional findings are omitted from the
-            bounded prompt.
+            This prompt is read-only here. Your external coding assistant decides whether to make
+            edits; this application never changes project files.
           </p>
-        )}
-        {copyFeedback && (
-          <p className="copy-prompt-feedback" role="status">
-            {copyFeedback}
-          </p>
-        )}
-      </section>
+          {advisoryReport.fixingPrompt ? (
+            <pre className="fixing-prompt-content">{advisoryReport.fixingPrompt}</pre>
+          ) : (
+            <p className="empty-findings">{getEmptyPromptMessage(advisoryReport)}</p>
+          )}
+          {advisoryReport.omittedPromptFindingCount > 0 && (
+            <p>
+              {advisoryReport.omittedPromptFindingCount} additional findings are omitted from the
+              bounded prompt.
+            </p>
+          )}
+          {copyFeedback && (
+            <p className="copy-prompt-feedback" role="status">
+              {copyFeedback}
+            </p>
+          )}
+        </section>
+      )}
     </section>
   )
 }

@@ -1,8 +1,11 @@
 # React Accessibility Checker
 
-React Accessibility Checker is a frontend project for exploring and checking
-web accessibility. The initial scaffold uses Vite's React and TypeScript
-template; no checker interface or backend has been added yet.
+React Accessibility Checker provides HTML, single-file React source, and React
+project-folder analysis. HTML uploads are checked by IBM Equal Access.
+Single-file React analysis extracts bounded static source evidence and does not
+run IBM. Project analysis safely indexes selected files, creates static HTML
+projections where supported, and reports IBM results separately from model
+advice and coverage gaps. The application does not modify uploaded projects.
 
 ## Technology stack
 
@@ -16,17 +19,18 @@ template; no checker interface or backend has been added yet.
 - Node.js `^20.19.0` or `>=22.12.0`
 - npm (included with Node.js)
 
-## AI assessment migration
+## Contextual model assessments
 
-The legacy local Qwen and selected Gemini/OpenRouter assessment pipelines have
-been retired. The direct Groq/Cloudflare six-model replacement is not yet
-implemented, so contextual model assessment is disabled and no model API calls
-are made. IBM Equal Access analysis remains available and authoritative.
+Contextual model assessments use bounded evidence and are kept separate from
+IBM findings. They are disabled by default; set
+`RAC_CONTEXTUAL_AI_ENABLED=true` in the backend environment to opt in. Provider
+credentials and model eligibility are required for inference. A disabled,
+blocked, failed, or missing model result is not a negative assessment. IBM
+Equal Access remains the rules-based checker for supported HTML input.
 
-The migration design and provider verification are documented in
-[the six-model architecture](docs/ai/SIX_MODEL_ARCHITECTURE.md) and
-[provider verification](docs/ai/SIX_MODEL_PROVIDER_VERIFICATION.md). Candidate
-models remain blocked pending account and capability verification; do not
+Provider setup and verification are documented in [AI provider setup](docs/AI_PROVIDER_SETUP.md),
+[the six-model architecture](docs/ai/SIX_MODEL_ARCHITECTURE.md), and
+[provider verification](docs/ai/SIX_MODEL_PROVIDER_VERIFICATION.md). Do not
 configure legacy model keys or enable billing as a workaround.
 
 From the `backend` directory, run `npm run dev`. Optional analysis logs can

@@ -259,6 +259,86 @@ export type ProjectIndex = {
   routeCandidates: ProjectRouteCandidate[]
 }
 
+export type ProjectRuleCoverage = {
+  ruleId: string
+  evidenceAvailability: 'static-extractable' | 'partial-static' | 'not-available'
+  scheduledUnitCount: number
+  notAssessedCount: number
+  reasons: string[]
+}
+
+export type ProjectCandidateGroup = {
+  ruleId: 'BUTTON-ACTION-CONSISTENCY' | 'ARIA-NAMING-CONSISTENCY' | 'CONTENT-TERM-CONSISTENCY'
+  normalizedText: string
+  equivalence: 'not_proven'
+  notProvenReason: string
+  members: Array<{
+    targetId: string
+    file: string
+    line: number
+    column: number
+    authoredText: string
+    staticType?: string
+  }>
+}
+
+export type ProjectSourceLocation = SourceLocation
+
+export type ProjectProjectionOmission = {
+  reason: string
+  file: string
+  line?: number
+  column?: number
+  detail?: string
+}
+
+export type ProjectIbmIssue = AnalyzeIssue & {
+  inputKind: 'native-html' | 'static-projection'
+  sourceMapping: 'available' | 'unavailable'
+  sourceLocation?: ProjectSourceLocation
+}
+
+export type ProjectIbmArtifact = {
+  id: string
+  file: string
+  inputKind: 'native-html' | 'static-projection'
+  shell: 'user-html' | 'generated'
+  rootKind: 'native-html' | 'route-candidate' | 'unreferenced-module'
+  routePath?: string
+  ibmStatus: 'scanned' | 'not_scanned' | 'error'
+  error?: string
+  summary: AnalyzeSummary
+  issues: ProjectIbmIssue[]
+  omissions: ProjectProjectionOmission[]
+}
+
+export type ProjectIbmReport = {
+  status: 'complete' | 'partial'
+  scanCount: number
+  pageRoots: 'resolved' | 'none' | 'ambiguous'
+  skippedRoots: ProjectProjectionOmission[]
+  summary: AnalyzeSummary
+  artifacts: ProjectIbmArtifact[]
+}
+
+export type ProjectSchedulingBudget = {
+  maxUnits: number
+  scheduledCount: number
+  notAssessedCount: number
+}
+
+export type ProjectAnalyzeResponse = {
+  manifest: ProjectIntakeResponse
+  index: ProjectIndex
+  ibm: ProjectIbmReport
+  ruleCoverage: ProjectRuleCoverage[]
+  candidateGroups: ProjectCandidateGroup[]
+  budget: ProjectSchedulingBudget
+  advisoryReport: AdvisoryReport
+}
+
+export type ProjectAnalyzeResponseParts = Partial<ProjectAnalyzeResponse>
+
 export type ProjectIndexResponse = {
   manifest: ProjectIntakeResponse
   index: ProjectIndex

@@ -12,6 +12,7 @@ interface ProjectFolderPickerProps {
   setProjectLabel: React.Dispatch<React.SetStateAction<string | null>>
   setAnalysisCancelled: React.Dispatch<React.SetStateAction<boolean>>
   setAnalysisError: React.Dispatch<React.SetStateAction<string | null>>
+  onProjectSelectionChange: () => void
 }
 
 export function ProjectFolderPicker({
@@ -22,6 +23,7 @@ export function ProjectFolderPicker({
   setProjectLabel,
   setAnalysisCancelled,
   setAnalysisError,
+  onProjectSelectionChange,
 }: ProjectFolderPickerProps) {
   async function handleProjectFolderChange(event: ChangeEvent<HTMLInputElement>) {
     const rawFiles = event.currentTarget.files
@@ -37,6 +39,7 @@ export function ProjectFolderPicker({
     setProjectLabel(null)
     setAnalysisCancelled(false)
     setAnalysisError(null)
+    onProjectSelectionChange()
 
     const hasRelativePaths = fileArray.some((f) => f.webkitRelativePath && f.webkitRelativePath.trim() !== '')
 

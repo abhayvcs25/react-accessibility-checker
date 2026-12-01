@@ -9,8 +9,20 @@ const AnalysisReport = lazy(() => import('./components/AnalysisReport').then(m =
 const SourceReport = lazy(() => import('./components/SourceReport').then(m => ({ default: m.SourceReport })))
 const ProjectManifest = lazy(() => import('./components/ProjectManifest').then(m => ({ default: m.ProjectManifest })))
 const ProjectFolderPicker = lazy(() => import('./components/ProjectFolderPicker').then(m => ({ default: m.ProjectFolderPicker })))
+const ProjectReport = lazy(() => import('./components/ProjectReport').then(m => ({ default: m.ProjectReport })))
 
-import { type AnalyzeResponse, type SourceAnalyzeResponse, type SelectionState, type Mode, type ProjectIntakeResponse, type ProjectIndex, type ProjectIndexResponse, EMPTY_STATE } from './types'
+import {
+  type AnalyzeResponse,
+  type SourceAnalyzeResponse,
+  type SelectionState,
+  type Mode,
+  type ProjectIntakeResponse,
+  type ProjectIndex,
+  type ProjectAnalyzeResponseParts,
+  type ProjectFileManifest,
+  EMPTY_STATE,
+} from './types'
+import { parseProjectAnalyzeResponse } from './projectResponse'
 import './App.css'
 
 
@@ -21,6 +33,8 @@ function App() {
   const [sourceReport, setSourceReport] = useState<SourceAnalyzeResponse | null>(null)
   const [projectManifest, setProjectManifest] = useState<ProjectIntakeResponse | null>(null)
   const [projectIndex, setProjectIndex] = useState<ProjectIndex | null>(null)
+  const [projectReportParts, setProjectReportParts] = useState<ProjectAnalyzeResponseParts | null>(null)
+  const [projectReportError, setProjectReportError] = useState<string | null>(null)
   const [selectedProjectFiles, setSelectedProjectFiles] = useState<File[]>([])
   const [projectLabel, setProjectLabel] = useState<string | null>(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -29,6 +43,7 @@ function App() {
   const readId = useRef(0)
   const analysisInFlight = useRef(false)
   const analysisController = useRef<AbortController | null>(null)
+  const projectReportHeadingRef = useRef<HTMLHeadingElement>(null)
 
   function clearSelection() {
     analysisController.current?.abort()
@@ -38,6 +53,8 @@ function App() {
     setSourceReport(null)
     setProjectManifest(null)
     setProjectIndex(null)
+    setProjectReportParts(null)
+    setProjectReportError(null)
     setSelectedProjectFiles([])
     setProjectLabel(null)
     setAnalysisCancelled(false)
@@ -50,6 +67,8 @@ function App() {
     if (resolved.status === 'selected') {
       setReport(null)
       setSourceReport(null)
+      setProjectReportParts(null)
+      setProjectReportError(null)
       setAnalysisError(null)
       setAnalysisCancelled(false)
     }
@@ -65,6 +84,8 @@ function App() {
     setSourceReport(null)
     setProjectManifest(null)
     setProjectIndex(null)
+    setProjectReportParts(null)
+    setProjectReportError(null)
     setSelectedProjectFiles([])
     setProjectLabel(null)
     setAnalysisCancelled(false)
@@ -169,7 +190,7 @@ function App() {
     analysisController.current?.abort()
   }
 
-  async function handleProjectIntake() {
+  async function handleProjectAnalysis() {
     if (!projectManifest || projectManifest.files.length === 0 || selectedProjectFiles.length === 0) return
 
     const currentReadId = ++readId.current
@@ -180,6 +201,8 @@ function App() {
     setIsAnalyzing(true)
     setAnalysisCancelled(false)
     setAnalysisError(null)
+    setProjectReportError(null)
+    setProjectReportParts(null)
 
     try {
       const formData = new FormData()
@@ -202,9 +225,9 @@ function App() {
         formData.append('files', file, relativePath)
       }
 
-      console.log(`[project-index] Uploading ${filesToSend.length} files to /api/project-index...`)
+      console.log(`[analyze-project] Uploading ${filesToSend.length} files to /api/analyze-project...`)
 
-      const response = await fetch('http://localhost:3001/api/project-index', {
+      const response = await fetch('http://localhost:3001/api/analyze-project', {
         method: 'POST',
         body: formData,
         signal: controller.signal,
@@ -227,15 +250,25 @@ function App() {
       }
 
       if (currentReadId !== readId.current) return
-
-      const data = payload as Partial<ProjectIndexResponse>
-      if (!data || !data.manifest || !data.index) {
-        setAnalysisError('The backend returned an unexpected project index response.')
+      if (payload === undefined) {
+        setAnalysisError(
+          'Could not reach the analysis backend at localhost:3001. Make sure it is running, then try again.',
+        )
         return
       }
-      setProjectManifest(data.manifest)
-      setProjectIndex(data.index)
-      console.log('[project-index] Server response:', data)
+
+      const parsed = parseProjectAnalyzeResponse(payload)
+      setProjectReportParts(parsed.parts)
+      if (!parsed.complete) {
+        setProjectReportError(
+          `The project response is incomplete and cannot be treated as a finished report. ${parsed.errors.join(' ')}`,
+        )
+      }
+      if (parsed.parts.manifest) {
+        setProjectManifest(mergeProjectManifests(projectManifest, parsed.parts.manifest))
+      }
+      if (parsed.parts.index) setProjectIndex(parsed.parts.index)
+      console.log('[analyze-project] Project analysis response received.')
     } catch {
       if (controller.signal.aborted) {
         if (currentReadId === readId.current) {
@@ -259,7 +292,11 @@ function App() {
   const activeFindingsCount = report ? report.summary.total : sourceReport ? sourceReport.advisoryReport.findings.length : 0
 
   const announcement =
-    selection.status === 'reading'
+    mode === 'project' && projectReportParts
+      ? projectReportError
+        ? `Project analysis returned an incomplete report. ${projectReportError}`
+        : 'Project analysis completed. IBM findings, model advice, and coverage are shown separately.'
+      : selection.status === 'reading'
       ? `Reading ${selection.name} locally.`
       : selection.status === 'selected'
         ? isAnalyzing
@@ -346,7 +383,8 @@ function App() {
         )}
 
         {mode === 'project' && (
-          <section className="file-panel" aria-labelledby="project-panel-title">
+          <>
+          <section className="file-panel" aria-labelledby="project-panel-title" aria-busy={isAnalyzing}>
             <div className="panel-heading">
               <span className="step-number" aria-hidden="true">01</span>
               <div>
@@ -360,6 +398,10 @@ function App() {
                 projectManifest={projectManifest}
                 setProjectManifest={setProjectManifest}
                 setProjectIndex={setProjectIndex}
+                onProjectSelectionChange={() => {
+                  setProjectReportParts(null)
+                  setProjectReportError(null)
+                }}
                 selectedProjectFiles={selectedProjectFiles}
                 setSelectedProjectFiles={setSelectedProjectFiles}
                 projectLabel={projectLabel}
@@ -369,18 +411,18 @@ function App() {
               />
             </Suspense>
 
-            {projectManifest && projectManifest.files.length > 0 && (
+            {projectManifest && projectManifest.files.length > 0 && !projectReportParts && (
               <Suspense fallback={<div className="loading-placeholder">Loading manifest…</div>}>
                 <ProjectManifest manifest={projectManifest} index={projectIndex} />
               </Suspense>
             )}
 
             <p className="analysis-note">
-              Folder selection is local. When analysis is available, eligible HTML projections will be sent to the local IBM checker and bounded evidence excerpts to configured AI models.
+              Folder selection stays in your browser until you choose Analyze project. That action sends accepted files to the local backend; eligible HTML and static HTML projections go to the local IBM checker, and short, rule-specific evidence excerpts may go to configured external model providers. This application does not modify your project.
             </p>
             <AnalysisActions
               isAnalyzing={isAnalyzing}
-              onAnalyze={handleProjectIntake}
+              onAnalyze={handleProjectAnalysis}
               onCancel={handleCancelAnalysis}
               mode="project"
               disabled={!projectManifest || projectManifest.files.length === 0}
@@ -391,6 +433,18 @@ function App() {
               </p>
             )}
           </section>
+          {(projectReportParts || projectReportError) && (
+            <Suspense fallback={<div className="loading-placeholder">Loading project report…</div>}>
+              <ProjectReport
+                parts={projectReportParts ?? {}}
+                fallbackManifest={projectManifest}
+                isBusy={isAnalyzing}
+                hasValidationError={projectReportError !== null}
+                headingRef={projectReportHeadingRef}
+              />
+            </Suspense>
+          )}
+          </>
         )}
 
         {selection.status === 'selected' && (
@@ -429,7 +483,7 @@ function App() {
             {analysisCancelled
               ? 'Stopped waiting in this browser. The server may continue processing; no report will be shown for this request.'
               : mode === 'project'
-                ? 'Indexing project folder…'
+                ? 'Analyzing project folder…'
                 : 'Analyzing HTML with the accessibility checker…'}
           </p>
         )}
@@ -446,6 +500,13 @@ function App() {
           <p className="error-message" role="alert">
             <span aria-hidden="true">!</span>
             {analysisError}
+          </p>
+        )}
+
+        {projectReportError && (
+          <p className="error-message" role="alert">
+            <span aria-hidden="true">!</span>
+            {projectReportError}
           </p>
         )}
 
@@ -475,6 +536,34 @@ function App() {
       </footer>
     </main>
   )
+}
+
+function mergeProjectManifests(
+  localManifest: ProjectIntakeResponse | null,
+  serverManifest: ProjectIntakeResponse,
+): ProjectIntakeResponse {
+  if (!localManifest) return serverManifest
+
+  const filesByPath = new Map<string, ProjectFileManifest>()
+  for (const file of localManifest.files) filesByPath.set(file.relativePath, file)
+  for (const file of serverManifest.files) filesByPath.set(file.relativePath, file)
+
+  return {
+    ...serverManifest,
+    completeness:
+      localManifest.completeness === 'partial' || serverManifest.completeness === 'partial'
+        ? 'partial'
+        : 'complete',
+    files: [...filesByPath.values()],
+    counts: {
+      selected: localManifest.counts.selected,
+      accepted: serverManifest.counts.accepted,
+      ignored: localManifest.counts.ignored + serverManifest.counts.ignored,
+      rejected: localManifest.counts.rejected + serverManifest.counts.rejected,
+      omitted: localManifest.counts.omitted + serverManifest.counts.omitted,
+    },
+    omissionReasons: [...new Set([...localManifest.omissionReasons, ...serverManifest.omissionReasons])],
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1086,6 +1086,174 @@
   box-shadow: var(--design-shadow-hard);
 }
 
+.project-analysis-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--design-space-6);
+}
+
+.project-analysis-report .report-heading {
+  margin-bottom: 0;
+  padding-bottom: var(--design-space-4);
+  border-bottom: var(--design-border-width) solid var(--design-color-border);
+}
+
+.project-report-disclaimer,
+.project-report-section > p,
+.project-artifact-card > p,
+.project-omissions,
+.project-candidate-groups {
+  color: var(--design-color-muted);
+  line-height: 1.55;
+}
+
+.project-report-disclaimer {
+  margin: var(--design-space-2) 0 0;
+  font-size: 13px;
+}
+
+.project-scope-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--design-space-2);
+  margin: 0 0 var(--design-space-4);
+}
+
+.project-scope-counts div {
+  min-width: 88px;
+  padding: var(--design-space-2) var(--design-space-3);
+  border: 1px solid var(--design-color-border);
+  background: var(--design-color-background);
+}
+
+.project-scope-counts dt {
+  color: var(--design-color-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.project-scope-counts dd {
+  margin: var(--design-space-1) 0 0;
+  font-family: var(--design-font-mono);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.project-ibm-scan-summary,
+.project-static-projection-note {
+  padding: var(--design-space-3);
+  border: 1px solid var(--design-color-border);
+  background: var(--design-color-surface-subtle);
+  color: var(--design-color-ink);
+  font-weight: 700;
+}
+
+.project-report-section {
+  min-width: 0;
+  padding-top: var(--design-space-4);
+  border-top: 1px solid var(--design-color-border);
+}
+
+.project-report-section > .results-section-title {
+  margin-bottom: var(--design-space-3);
+}
+
+.project-artifact-card {
+  min-width: 0;
+  margin-top: var(--design-space-4);
+  padding: var(--design-space-4);
+  border: var(--design-border-width) solid var(--design-color-border);
+  background: var(--design-color-background);
+}
+
+.project-artifact-card h4,
+.project-omissions h4,
+.project-candidate-groups h4 {
+  margin: 0 0 var(--design-space-2);
+  color: var(--design-color-ink);
+  font-size: 14px;
+}
+
+.project-artifact-card p {
+  overflow-wrap: anywhere;
+}
+
+.project-issue-list,
+.project-omission-list {
+  padding-left: var(--design-space-6);
+}
+
+.project-issue-list > li {
+  margin-top: var(--design-space-3);
+  padding: var(--design-space-3);
+  border: 1px solid var(--design-color-border);
+  background: var(--design-color-surface);
+  overflow-wrap: anywhere;
+}
+
+.project-issue-list dl {
+  display: grid;
+  gap: var(--design-space-2);
+}
+
+.project-issue-list dl div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--design-space-2);
+}
+
+.project-issue-list dt {
+  font-weight: 750;
+}
+
+.project-issue-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-coverage-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.project-coverage-scroll .rule-coverage-table {
+  min-width: 680px;
+}
+
+.project-candidate-groups {
+  margin-top: var(--design-space-6);
+  padding: var(--design-space-4);
+  border: 1px solid var(--design-color-border);
+  background: var(--design-color-surface-subtle);
+}
+
+.project-candidate-groups li {
+  margin-top: var(--design-space-2);
+  overflow-wrap: anywhere;
+}
+
+.project-analysis-report .advisory-report {
+  margin-top: var(--design-space-4);
+}
+
+.project-analysis-report .report-meta {
+  text-align: left;
+}
+
+.project-analysis-report .report-meta dd {
+  margin: 0;
+}
+
+.project-analysis-report .report-meta strong,
+.project-analysis-report code {
+  overflow-wrap: anywhere;
+}
+
+.project-analysis-report .fixing-prompt {
+  margin-top: var(--design-space-2);
+}
+
 .manifest-counts {
   display: flex;
   flex-wrap: wrap;
