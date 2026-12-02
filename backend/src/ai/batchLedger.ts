@@ -85,6 +85,8 @@ export interface CreateArtifactInput {
   artifactId: string;
   analysisId: string;
   filePath: string;
+  html?: string | null;
+  payloadHash?: string | null;
   inputKind: 'native-html' | 'static-projection';
   shellKind: 'user-html' | 'generated';
   rootKind: 'native-html' | 'route-candidate' | 'unreferenced-module';
@@ -574,6 +576,45 @@ export class BatchLedger {
       if (!fencingColumn) {
         this.database.exec('ALTER TABLE attempts ADD COLUMN fencing_token TEXT;');
       }
+      const artifactTable = this.database
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'analysis_artifacts';",
+        )
+        .get();
+      if (artifactTable) {
+        const artifactHtmlColumn = this.database
+          .prepare(
+            "SELECT 1 FROM pragma_table_info('analysis_artifacts') WHERE name = 'html_payload';",
+          )
+          .get();
+        if (!artifactHtmlColumn) {
+          this.database.exec('ALTER TABLE analysis_artifacts ADD COLUMN html_payload TEXT;');
+        }
+        for (const [table, column, declaration] of [
+          ['ibm_artifact_jobs', 'summary_json', 'TEXT'],
+          ['ibm_artifact_jobs', 'finding_count', 'INTEGER NOT NULL DEFAULT 0'],
+        ] as const) {
+          const tableExists = this.database
+            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?;")
+            .get(table);
+          if (tableExists) {
+            const columnExists = this.database
+              .prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?;`)
+              .get(column);
+            if (!columnExists) {
+              this.database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration};`);
+            }
+          }
+        }
+        const artifactHashColumn = this.database
+          .prepare(
+            "SELECT 1 FROM pragma_table_info('analysis_artifacts') WHERE name = 'payload_hash';",
+          )
+          .get();
+        if (!artifactHashColumn) {
+          this.database.exec('ALTER TABLE analysis_artifacts ADD COLUMN payload_hash TEXT;');
+        }
+      }
       this.database.exec(`
         CREATE TABLE IF NOT EXISTS distributed_analyses (
           analysis_id TEXT PRIMARY KEY,
@@ -605,6 +646,8 @@ export class BatchLedger {
           ibm_status TEXT NOT NULL CHECK (ibm_status IN ('queued', 'in_progress', 'scanned', 'not_scanned', 'error')),
           error_message TEXT,
           source_mapping TEXT NOT NULL CHECK (source_mapping IN ('available', 'unavailable')),
+          html_payload TEXT,
+          payload_hash TEXT,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
           UNIQUE (analysis_id, file_path, input_kind, shell_kind)
@@ -645,6 +688,8 @@ export class BatchLedger {
           status TEXT NOT NULL CHECK (status IN ('queued', 'in_progress', 'succeeded', 'partial', 'failed')),
           worker_instance_id TEXT,
           fencing_token TEXT,
+          summary_json TEXT,
+          finding_count INTEGER NOT NULL DEFAULT 0 CHECK (finding_count >= 0),
           lease_expires_at INTEGER,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
@@ -1018,8 +1063,9 @@ export class BatchLedger {
       this.database.prepare(`
         INSERT INTO analysis_artifacts (
           artifact_id, analysis_id, file_path, input_kind, shell_kind, root_kind,
-          route_path, ibm_status, error_message, source_mapping, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          route_path, ibm_status, error_message, source_mapping, html_payload,
+          payload_hash, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(artifact_id) DO UPDATE SET
           file_path = excluded.file_path,
           input_kind = excluded.input_kind,
@@ -1029,6 +1075,8 @@ export class BatchLedger {
           ibm_status = excluded.ibm_status,
           error_message = excluded.error_message,
           source_mapping = excluded.source_mapping,
+          html_payload = excluded.html_payload,
+          payload_hash = excluded.payload_hash,
           updated_at = excluded.updated_at;
       `).run(
         input.artifactId,
@@ -1041,6 +1089,8 @@ export class BatchLedger {
         input.ibmStatus ?? 'queued',
         input.errorMessage ?? null,
         input.sourceMapping,
+        input.html ?? null,
+        input.payloadHash ?? null,
         now,
         now,
       );
@@ -1148,6 +1198,129 @@ export class BatchLedger {
         input.fencingToken ?? null,
         now,
         now,
+      );
+    });
+  }
+
+  getIbmArtifactJobPayload(
+    ibmJobId: string,
+  ): {
+    ibmJobId: string;
+    analysisId: string;
+    artifactId: string;
+    filePath: string;
+    html: string | null;
+    payloadHash: string | null;
+    status: string;
+  } | undefined {
+    this.assertOpen();
+    requiredText(ibmJobId, 'ibmJobId');
+    const row = this.database
+      .prepare(`
+        SELECT j.ibm_job_id, j.analysis_id, j.artifact_id, j.status,
+               a.file_path, a.html_payload, a.payload_hash
+        FROM ibm_artifact_jobs j
+        JOIN analysis_artifacts a ON a.artifact_id = j.artifact_id
+        WHERE j.ibm_job_id = ?;
+      `)
+      .get(ibmJobId) as DatabaseRow | undefined;
+    if (!row) return undefined;
+    return {
+      ibmJobId: toText(row.ibm_job_id),
+      analysisId: toText(row.analysis_id),
+      artifactId: toText(row.artifact_id),
+      filePath: toText(row.file_path),
+      html: toNullableText(row.html_payload),
+      payloadHash: toNullableText(row.payload_hash),
+      status: toText(row.status),
+    };
+  }
+
+  claimIbmArtifactJob(
+    ibmJobId: string,
+    workerInstanceId: string,
+    fencingToken: string,
+  ): void {
+    requiredText(ibmJobId, 'ibmJobId');
+    requiredText(workerInstanceId, 'workerInstanceId');
+    requiredText(fencingToken, 'fencingToken');
+    const now = Date.now();
+    this.transaction(() => {
+      const row = this.database
+        .prepare('SELECT status, fencing_token FROM ibm_artifact_jobs WHERE ibm_job_id = ?;')
+        .get(ibmJobId) as DatabaseRow | undefined;
+      if (!row) throw new Error('The IBM artifact job was not found.');
+      if (toText(row.status) !== 'queued' && toText(row.status) !== 'in_progress') {
+        throw new Error('The IBM artifact job is not claimable.');
+      }
+      const existingToken = toNullableText(row.fencing_token);
+      if (existingToken !== null && existingToken !== fencingToken) {
+        throw new Error('The IBM artifact job fencing token is stale.');
+      }
+      const claim = this.database.prepare(`
+        UPDATE ibm_artifact_jobs SET
+          status = 'in_progress',
+          worker_instance_id = ?,
+          fencing_token = ?,
+          lease_expires_at = ?,
+          updated_at = ?
+        WHERE ibm_job_id = ? AND status IN ('queued', 'in_progress');
+      `).run(workerInstanceId, fencingToken, now + this.attemptLeaseMs, now, ibmJobId);
+      if (claim.changes !== 1) throw new Error('The IBM artifact job claim failed.');
+    });
+  }
+
+  completeIbmArtifactJob(
+    ibmJobId: string,
+    fencingToken: string,
+    status: 'succeeded' | 'partial' | 'failed',
+    summary?: JsonValue,
+  ): void {
+    requiredText(ibmJobId, 'ibmJobId');
+    requiredText(fencingToken, 'fencingToken');
+    this.transaction(() => {
+      const row = this.database
+        .prepare(`
+          SELECT status, fencing_token
+          FROM ibm_artifact_jobs WHERE ibm_job_id = ?;
+        `)
+        .get(ibmJobId) as DatabaseRow | undefined;
+      if (!row) throw new Error('The IBM artifact job was not found.');
+      if (toText(row.status) !== 'in_progress') {
+        throw new Error('The IBM artifact job is not in progress.');
+      }
+      if (toNullableText(row.fencing_token) !== fencingToken) {
+        throw new Error('The IBM artifact job fencing token is stale.');
+      }
+      const now = Date.now();
+      this.database.prepare(`
+        UPDATE ibm_artifact_jobs SET
+          status = ?,
+          summary_json = ?,
+          finding_count = (SELECT COUNT(*) FROM ibm_findings WHERE ibm_job_id = ?),
+          lease_expires_at = NULL,
+          completed_at = ?,
+          updated_at = ?
+        WHERE ibm_job_id = ?;
+      `).run(
+        status,
+        summary === undefined ? null : serializeCanonical(summary),
+        ibmJobId,
+        now,
+        now,
+        ibmJobId,
+      );
+      this.database.prepare(`
+        UPDATE analysis_artifacts SET
+          ibm_status = ?,
+          updated_at = ?
+        WHERE artifact_id = (
+          SELECT artifact_id FROM ibm_artifact_jobs WHERE ibm_job_id = ?
+        );
+      `).run(
+        status === 'failed' ? 'error' : 'scanned',
+        now,
+        ibmJobId,
       );
     });
   }
@@ -1442,6 +1615,27 @@ export class BatchLedger {
 
   upsertModelRegistry(input: RegisterModelInput): void {
     this.registerModel(input);
+  }
+
+  hasWorkerEvent(
+    jobId: string,
+    eventType: string,
+    fencingToken?: string,
+  ): boolean {
+    requiredText(jobId, 'jobId');
+    requiredText(eventType, 'eventType');
+    const row = this.database
+      .prepare(
+        fencingToken === undefined
+          ? 'SELECT 1 AS present FROM worker_events WHERE job_id = ? AND event_type = ? LIMIT 1;'
+          : 'SELECT 1 AS present FROM worker_events WHERE job_id = ? AND event_type = ? AND fencing_token = ? LIMIT 1;',
+      )
+      .get(...(
+        fencingToken === undefined
+          ? [jobId, eventType]
+          : [jobId, eventType, fencingToken]
+      )) as DatabaseRow | undefined;
+    return Boolean(row);
   }
 
   recordWorkerEvent(input: WorkerEventInput): void {

@@ -1,0 +1,378 @@
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { Request, Response, NextFunction } from 'express';
+import { Router } from 'express';
+import type { QueueRuntime, StubQueueKind } from '../runtime/queueRuntime.js';
+import { BatchLedger } from '../ai/batchLedger.js';
+
+function routeParam(value: string | string[] | undefined): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+export function createInternalRuntimeRouter(
+  runtime: QueueRuntime | null,
+  ledger: BatchLedger,
+  internalToken: string,
+): Router {
+  const router = Router();
+
+  const authenticate = (req: Request, res: Response, next: NextFunction) => {
+    const authorization = req.headers.authorization;
+    const supplied = authorization?.startsWith('Bearer ')
+      ? authorization.slice('Bearer '.length)
+      : '';
+    const suppliedBuffer = Buffer.from(supplied);
+    const tokenBuffer = Buffer.from(internalToken);
+    if (
+      suppliedBuffer.length !== tokenBuffer.length ||
+      !timingSafeEqual(suppliedBuffer, tokenBuffer)
+    ) {
+      res.status(401).json({ error: 'Unauthorized internal worker request.' });
+      return;
+    }
+    next();
+  };
+
+  router.get('/api/internal/runtime/health', (_req, res) => {
+    res.status(runtime ? 200 : 503).json({
+      distributed: runtime !== null,
+      ibmQueue: runtime ? 'available' : 'disabled',
+      aiQueue: runtime ? 'available' : 'disabled',
+    });
+  });
+
+  router.post('/api/internal/stub/enqueue', authenticate, async (req, res, next) => {
+    if (!runtime) {
+      res.status(409).json({ error: 'Distributed runtime is disabled.' });
+      return;
+    }
+    const kind = req.body?.kind;
+    if (kind !== 'ibm' && kind !== 'ai') {
+      res.status(400).json({ error: 'kind must be "ibm" or "ai".' });
+      return;
+    }
+    try {
+      const result = await runtime.enqueueStub(kind);
+      res.status(202).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/api/internal/ibm/enqueue', authenticate, async (req, res, next) => {
+    if (!runtime) {
+      res.status(409).json({ error: 'Distributed runtime is disabled.' });
+      return;
+    }
+    const {
+      analysisId,
+      artifactId,
+      ibmJobId,
+      filePath,
+      html,
+      inputKind,
+      shellKind,
+      rootKind,
+      routePath,
+      sourceMapping,
+    } = req.body ?? {};
+    if (
+      typeof analysisId !== 'string' ||
+      typeof artifactId !== 'string' ||
+      typeof ibmJobId !== 'string' ||
+      typeof filePath !== 'string' ||
+      typeof html !== 'string'
+    ) {
+      res.status(400).json({ error: 'Invalid IBM artifact enqueue request.' });
+      return;
+    }
+    if (Buffer.byteLength(html, 'utf8') > 10_000_000) {
+      res.status(413).json({ error: 'IBM artifact payload exceeds 10 MB.' });
+      return;
+    }
+    if (
+      inputKind !== 'native-html' &&
+      inputKind !== 'static-projection'
+    ) {
+      res.status(400).json({ error: 'Invalid IBM input kind.' });
+      return;
+    }
+    if (
+      shellKind !== 'user-html' &&
+      shellKind !== 'generated'
+    ) {
+      res.status(400).json({ error: 'Invalid IBM shell kind.' });
+      return;
+    }
+    if (
+      rootKind !== 'native-html' &&
+      rootKind !== 'route-candidate' &&
+      rootKind !== 'unreferenced-module'
+    ) {
+      res.status(400).json({ error: 'Invalid IBM root kind.' });
+      return;
+    }
+    if (sourceMapping !== 'available' && sourceMapping !== 'unavailable') {
+      res.status(400).json({ error: 'Invalid IBM source mapping.' });
+      return;
+    }
+    const fencingToken = randomUUID();
+    try {
+      const payloadHash = createHash('sha256').update(html, 'utf8').digest('hex');
+      if (!ledger.getAnalysis(analysisId)) {
+        ledger.createAnalysis({
+          analysisId,
+          projectId: analysisId,
+          mode: 'distributed',
+          targetCeiling: 100,
+        });
+      }
+      ledger.createArtifact({
+        artifactId,
+        analysisId,
+        filePath,
+        html,
+        payloadHash,
+        inputKind,
+        shellKind,
+        rootKind,
+        routePath: typeof routePath === 'string' ? routePath : null,
+        ibmStatus: 'queued',
+        sourceMapping,
+      });
+      ledger.createIbmArtifactJob({
+        ibmJobId,
+        analysisId,
+        artifactId,
+        fencingToken,
+      });
+      await runtime.enqueueIbmArtifact({
+        kind: 'ibm',
+        ibmJobId,
+        analysisId,
+        artifactId,
+        fencingToken,
+      });
+      res.status(202).json({ ibmJobId, artifactId, accepted: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get(
+    '/api/internal/work/:kind/:jobId',
+    authenticate,
+    (req, res) => {
+      const kind = routeParam(req.params.kind) as StubQueueKind;
+      if (kind !== 'ibm' && kind !== 'ai') {
+        res.status(404).json({ error: 'Unknown stub job kind.' });
+        return;
+      }
+      const jobId = routeParam(req.params.jobId);
+      if (!jobId || jobId.length > 128) {
+        res.status(400).json({ error: 'Invalid job ID.' });
+        return;
+      }
+      res.status(200).json({
+        kind,
+        jobId,
+        payloadLimitBytes: 4096,
+      });
+    },
+  );
+
+  router.post(
+    '/api/internal/work/ibm-artifact/:jobId',
+    authenticate,
+    (req, res) => {
+      const jobId = routeParam(req.params.jobId);
+      if (!jobId || jobId.length > 128) {
+        res.status(400).json({ error: 'Invalid IBM artifact job ID.' });
+        return;
+      }
+      const { workerInstanceId, fencingToken } = req.body ?? {};
+      if (
+        typeof workerInstanceId !== 'string' ||
+        typeof fencingToken !== 'string'
+      ) {
+        res.status(400).json({ error: 'Invalid IBM worker assignment.' });
+        return;
+      }
+      const payload = ledger.getIbmArtifactJobPayload(jobId);
+      if (!payload) {
+        res.status(404).json({ error: 'IBM artifact job was not found.' });
+        return;
+      }
+      try {
+        ledger.claimIbmArtifactJob(jobId, workerInstanceId, fencingToken);
+      } catch (error) {
+        res.status(409).json({
+          error: error instanceof Error ? error.message : 'IBM job claim failed.',
+        });
+        return;
+      }
+      if (payload.html === null || payload.html.length === 0) {
+        res.status(409).json({ error: 'IBM artifact payload is empty or unavailable.' });
+        return;
+      }
+      res.status(200).json({
+        ibmJobId: payload.ibmJobId,
+        analysisId: payload.analysisId,
+        artifactId: payload.artifactId,
+        filePath: payload.filePath,
+        html: payload.html,
+        payloadHash: payload.payloadHash,
+        fencingToken,
+        payloadLimitBytes: 10_000_000,
+      });
+    },
+  );
+
+  router.post(
+    '/api/internal/results/ibm-artifact/:jobId',
+    authenticate,
+    (req, res) => {
+      const ibmJobId = routeParam(req.params.jobId);
+      const {
+        workerInstanceId,
+        fencingToken,
+        status,
+        summary,
+        issues,
+        error,
+      } = req.body ?? {};
+      if (
+        !ibmJobId ||
+        typeof workerInstanceId !== 'string' ||
+        typeof fencingToken !== 'string' ||
+        (status !== 'succeeded' && status !== 'failed')
+      ) {
+        res.status(400).json({ error: 'Invalid IBM artifact result.' });
+        return;
+      }
+      if (Buffer.byteLength(JSON.stringify(req.body ?? {}), 'utf8') > 1_000_000) {
+        res.status(413).json({ error: 'IBM artifact result exceeds 1 MB.' });
+        return;
+      }
+      if (ledger.hasWorkerEvent(ibmJobId, 'ibm_result_accepted', fencingToken)) {
+        res.status(409).json({ error: 'Duplicate or late IBM artifact result.' });
+        return;
+      }
+      try {
+        if (status === 'failed') {
+          ledger.completeIbmArtifactJob(
+            ibmJobId,
+            fencingToken,
+            'failed',
+            { error: typeof error === 'string' ? error : 'IBM scan failed.' },
+          );
+        } else {
+          if (
+            !summary ||
+            typeof summary !== 'object' ||
+            !Array.isArray(issues)
+          ) {
+            res.status(400).json({ error: 'IBM success requires summary and issues.' });
+            return;
+          }
+          ledger.completeIbmArtifactJob(
+            ibmJobId,
+            fencingToken,
+            'succeeded',
+            summary,
+          );
+          for (const issue of issues as Array<Record<string, unknown>>) {
+            if (
+              typeof issue.ruleId !== 'string' ||
+              typeof issue.level !== 'string'
+            ) {
+              throw new Error('IBM issue has invalid identity or level.');
+            }
+            ledger.recordIbmFinding({
+              findingId: randomUUID(),
+              ibmJobId,
+              artifactId: ledger.getIbmArtifactJobPayload(ibmJobId)?.artifactId ?? '',
+              ruleId: issue.ruleId,
+              level: issue.level,
+              message: typeof issue.message === 'string' ? issue.message : null,
+              domPath: typeof issue.path === 'string' ? issue.path : null,
+              snippet: typeof issue.snippet === 'string' ? issue.snippet : null,
+              sourceFile: typeof (issue as { sourceLocation?: { file?: string } }).sourceLocation?.file === 'string'
+                ? (issue as { sourceLocation: { file: string } }).sourceLocation.file
+                : null,
+              startLine: typeof (issue as { sourceLocation?: { startLine?: number } }).sourceLocation?.startLine === 'number'
+                ? (issue as { sourceLocation: { startLine: number } }).sourceLocation.startLine
+                : null,
+              startColumn: typeof (issue as { sourceLocation?: { startColumn?: number } }).sourceLocation?.startColumn === 'number'
+                ? (issue as { sourceLocation: { startColumn: number } }).sourceLocation.startColumn
+                : null,
+              endLine: typeof (issue as { sourceLocation?: { endLine?: number } }).sourceLocation?.endLine === 'number'
+                ? (issue as { sourceLocation: { endLine: number } }).sourceLocation.endLine
+                : null,
+              endColumn: typeof (issue as { sourceLocation?: { endColumn?: number } }).sourceLocation?.endColumn === 'number'
+                ? (issue as { sourceLocation: { endColumn: number } }).sourceLocation.endColumn
+                : null,
+            });
+          }
+        }
+        ledger.recordWorkerEvent({
+          eventId: randomUUID(),
+          workerInstanceId,
+          workerType: 'ibm',
+          jobId: ibmJobId,
+          eventType: 'ibm_result_accepted',
+          fencingToken,
+          payload: { status, findingCount: Array.isArray(issues) ? issues.length : 0 },
+        });
+        res.status(200).json({ accepted: true, duplicate: false });
+      } catch (error) {
+        res.status(409).json({
+          error: error instanceof Error ? error.message : 'IBM result persistence failed.',
+        });
+      }
+    },
+  );
+
+  router.post(
+    '/api/internal/results/:kind/:jobId',
+    authenticate,
+    (req, res) => {
+      const kind = routeParam(req.params.kind) as StubQueueKind;
+      if (kind !== 'ibm' && kind !== 'ai') {
+        res.status(404).json({ error: 'Unknown stub job kind.' });
+        return;
+      }
+      if (Buffer.byteLength(JSON.stringify(req.body ?? {}), 'utf8') > 4096) {
+        res.status(413).json({ error: 'Worker result payload exceeds 4096 bytes.' });
+        return;
+      }
+      const { jobId, attemptId, fencingToken, workerInstanceId, status } =
+        req.body ?? {};
+      if (
+        jobId !== routeParam(req.params.jobId) ||
+        typeof attemptId !== 'string' ||
+        typeof fencingToken !== 'string' ||
+        typeof workerInstanceId !== 'string' ||
+        status !== 'succeeded'
+      ) {
+        res.status(400).json({ error: 'Invalid stub worker result.' });
+        return;
+      }
+      if (ledger.hasWorkerEvent(jobId, 'stub_result_accepted', fencingToken)) {
+        res.status(409).json({ error: 'Duplicate or late worker result.' });
+        return;
+      }
+      ledger.recordWorkerEvent({
+        eventId: randomUUID(),
+        workerInstanceId,
+        workerType: kind,
+        jobId,
+        eventType: 'stub_result_accepted',
+        fencingToken,
+        payload: { attemptId, status: 'succeeded' },
+      });
+      res.status(200).json({ accepted: true, duplicate: false });
+    },
+  );
+
+  return router;
+}

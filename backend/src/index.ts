@@ -13,8 +13,33 @@ import analyzeProjectRouter from './routes/analyzeProject.js';
 import aiRouter from './routes/ai.js';
 import { closeChecker } from './services/checker.js';
 import logger from './logger.js';
+import { getAssessmentMode, requireDistributedRuntimeConfig } from './runtime/assessmentMode.js';
+import { BatchLedger } from './ai/batchLedger.js';
+import {
+  createQueueRuntime,
+  verifyRedisConnection,
+  type QueueRuntime,
+} from './runtime/queueRuntime.js';
+import { createInternalRuntimeRouter } from './routes/internalRuntime.js';
 
 const app = express();
+const assessmentMode = getAssessmentMode();
+const ledger = new BatchLedger();
+let queueRuntime: QueueRuntime | null = null;
+let internalWorkerToken = '';
+
+if (assessmentMode === 'distributed') {
+  const distributedConfig = requireDistributedRuntimeConfig();
+  await verifyRedisConnection(distributedConfig.redisUrl);
+  queueRuntime = createQueueRuntime(distributedConfig.redisUrl);
+  internalWorkerToken = distributedConfig.internalToken;
+  logger.info(
+    { assessmentMode, redisConnected: true },
+    'Distributed assessment runtime initialized',
+  );
+} else {
+  logger.info({ assessmentMode }, 'Local assessment runtime initialized');
+}
 
 app.use(requestIdMiddleware);
 app.use(
@@ -35,6 +60,11 @@ app.use(projectIntakeRouter);
 app.use(projectIndexRouter);
 app.use(analyzeProjectRouter);
 app.use(aiRouter);
+app.use(createInternalRuntimeRouter(
+  queueRuntime,
+  ledger,
+  internalWorkerToken,
+));
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
@@ -83,6 +113,22 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
     await closeChecker();
   } catch (error) {
     logger.error({ error: error instanceof Error ? error.message : String(error) }, 'Failed to close accessibility checker');
+    shutdownFailed = true;
+  }
+
+  if (queueRuntime) {
+    try {
+      await queueRuntime.close();
+    } catch (error) {
+      logger.error({ error: error instanceof Error ? error.message : String(error) }, 'Failed to close distributed queue runtime');
+      shutdownFailed = true;
+    }
+  }
+
+  try {
+    ledger.close();
+  } catch (error) {
+    logger.error({ error: error instanceof Error ? error.message : String(error) }, 'Failed to close AI batch ledger');
     shutdownFailed = true;
   }
 

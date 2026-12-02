@@ -81,6 +81,62 @@ afterEach(() => {
 });
 
 describe('persistent AI batch ledger', () => {
+  it('persists an artifact-level IBM job, payload, findings, and idempotent terminal state', () => {
+    ledger.createAnalysis({
+      analysisId: 'analysis-ibm',
+      projectId: 'project-ibm',
+      mode: 'distributed',
+      targetCeiling: 100,
+    });
+    ledger.createArtifact({
+      artifactId: 'artifact-ibm',
+      analysisId: 'analysis-ibm',
+      filePath: 'src/App.html',
+      html: '<main><img></main>',
+      payloadHash: 'a'.repeat(64),
+      inputKind: 'native-html',
+      shellKind: 'user-html',
+      rootKind: 'native-html',
+      ibmStatus: 'queued',
+      sourceMapping: 'unavailable',
+    });
+    ledger.createIbmArtifactJob({
+      ibmJobId: 'ibm-job',
+      analysisId: 'analysis-ibm',
+      artifactId: 'artifact-ibm',
+      fencingToken: 'ibm-fence',
+    });
+
+    ledger.claimIbmArtifactJob('ibm-job', 'ibm-worker-1', 'ibm-fence');
+    ledger.recordIbmFinding({
+      findingId: 'finding-1',
+      ibmJobId: 'ibm-job',
+      artifactId: 'artifact-ibm',
+      ruleId: 'WCAG20_Img_HasAlt',
+      level: 'violation',
+      message: 'The image requires alternative text.',
+      domPath: '/html[1]/body[1]/main[1]/img[1]',
+    });
+    ledger.completeIbmArtifactJob(
+      'ibm-job',
+      'ibm-fence',
+      'succeeded',
+      { total: 1, violations: 1, potentialViolations: 0, recommendations: 0, potentialRecommendations: 0, manual: 0 },
+    );
+
+    expect(ledger.getIbmArtifactJobPayload('ibm-job')).toMatchObject({
+      ibmJobId: 'ibm-job',
+      artifactId: 'artifact-ibm',
+      filePath: 'src/App.html',
+      html: '<main><img></main>',
+      payloadHash: 'a'.repeat(64),
+      status: 'succeeded',
+    });
+    expect(() =>
+      ledger.completeIbmArtifactJob('ibm-job', 'ibm-fence', 'succeeded'),
+    ).toThrow('not in progress');
+  });
+
   it('initializes the additive Phase 2 distributed contract schema', () => {
     const database = new DatabaseSync(ledgerPath, { readOnly: true });
     const version = (database.prepare('PRAGMA user_version;').get() as { user_version: number }).user_version;

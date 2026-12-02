@@ -1,0 +1,84 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      ASSESSMENT_MODE: distributed
+      REDIS_URL: redis://redis:6379
+      INTERNAL_WORKER_TOKEN: ${INTERNAL_WORKER_TOKEN:?Set INTERNAL_WORKER_TOKEN}
+      RAC_AI_BATCH_LEDGER_FILE: /data/ai-batch-ledger.sqlite
+      PORT: 3001
+    volumes:
+      - ledger-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/api/internal/runtime/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  ibm-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["node", "dist/runtime/worker.js"]
+    environment:
+      ASSESSMENT_MODE: distributed
+      REDIS_URL: redis://redis:6379
+      INTERNAL_WORKER_TOKEN: ${INTERNAL_WORKER_TOKEN:?Set INTERNAL_WORKER_TOKEN}
+      BACKEND_INTERNAL_URL: http://backend:3001
+      WORKER_KIND: ibm
+      IBM_WORKER_CONCURRENCY: ${IBM_WORKER_CONCURRENCY:-1}
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      replicas: 3
+
+  ai-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["node", "dist/runtime/worker.js"]
+    environment:
+      ASSESSMENT_MODE: distributed
+      REDIS_URL: redis://redis:6379
+      INTERNAL_WORKER_TOKEN: ${INTERNAL_WORKER_TOKEN:?Set INTERNAL_WORKER_TOKEN}
+      BACKEND_INTERNAL_URL: http://backend:3001
+      WORKER_KIND: ai
+      AI_WORKER_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-1}
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      replicas: 5
+
+volumes:
+  redis-data:
+  ledger-data:
