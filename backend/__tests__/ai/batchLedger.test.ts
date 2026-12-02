@@ -81,6 +81,175 @@ afterEach(() => {
 });
 
 describe('persistent AI batch ledger', () => {
+  it('initializes the additive Phase 2 distributed contract schema', () => {
+    const database = new DatabaseSync(ledgerPath, { readOnly: true });
+    const version = (database.prepare('PRAGMA user_version;').get() as { user_version: number }).user_version;
+    const tables = database
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
+      .all()
+      .map((row) => String((row as { name: string }).name));
+    database.close();
+
+    expect(version).toBe(3);
+    expect(tables).toEqual(expect.arrayContaining([
+      'distributed_analyses',
+      'analysis_artifacts',
+      'analysis_targets',
+      'target_rule_eligibility',
+      'ibm_artifact_jobs',
+      'ibm_findings',
+      'ai_target_jobs',
+      'target_rule_results',
+      'model_registry',
+      'worker_events',
+    ]));
+  });
+
+  it('persists an idempotent distributed target and complete per-rule results', () => {
+    ledger.createAnalysis({
+      analysisId: 'analysis-phase-2',
+      projectId: 'project-phase-2',
+      mode: 'distributed',
+      targetCeiling: 100,
+      extractedTargetCount: 1,
+      eligibleTargetCount: 1,
+    });
+    ledger.createTarget({
+      targetId: 'proj:phase-2:src/App.tsx:10:2:button',
+      analysisId: 'analysis-phase-2',
+      projectId: 'proj:phase-2:src/App.tsx:10:2:button',
+      targetKind: 'button',
+      filePath: 'src/App.tsx',
+      startLine: 10,
+      startColumn: 2,
+    });
+    ledger.setTargetRuleEligibility({
+      analysisId: 'analysis-phase-2',
+      targetId: 'proj:phase-2:src/App.tsx:10:2:button',
+      ruleId: 'BUTTON-PURPOSE-CLARITY',
+      status: 'eligible',
+      evidenceRefIds: ['target-1'],
+    });
+    ledger.createAiTargetJob({
+      aiJobId: 'ai-job-phase-2',
+      analysisId: 'analysis-phase-2',
+      targetId: 'proj:phase-2:src/App.tsx:10:2:button',
+      ruleIds: ['BUTTON-PURPOSE-CLARITY'],
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-20b',
+    });
+    ledger.claimAiTargetJob(
+      'ai-job-phase-2',
+      'ai-worker-1',
+      'attempt-phase-2',
+      'fence-phase-2',
+      'groq',
+      'openai/gpt-oss-20b',
+    );
+    ledger.submitTargetRuleResult({
+      aiJobId: 'ai-job-phase-2',
+      attemptId: 'attempt-phase-2',
+      fencingToken: 'fence-phase-2',
+      targetId: 'proj:phase-2:src/App.tsx:10:2:button',
+      ruleId: 'BUTTON-PURPOSE-CLARITY',
+      status: 'potential_issue',
+      explanation: 'Violation: The supplied button name does not communicate purpose.',
+      evidenceRefIds: ['target-1'],
+      confidence: 0.8,
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-20b',
+      schemaVersion: 'schema-v2',
+    });
+
+    const database = new DatabaseSync(ledgerPath, { readOnly: true });
+    const result = database
+      .prepare('SELECT rule_id, status, provider_id, model_id FROM target_rule_results WHERE ai_job_id = ?;')
+      .get('ai-job-phase-2') as {
+        rule_id: string;
+        status: string;
+        provider_id: string;
+        model_id: string;
+      };
+    const aiJob = database
+      .prepare('SELECT status, attempt_count, active_attempt_id FROM ai_target_jobs WHERE ai_job_id = ?;')
+      .get('ai-job-phase-2') as {
+        status: string;
+        attempt_count: number;
+        active_attempt_id: string | null;
+      };
+    database.close();
+
+    expect(result).toEqual({
+      rule_id: 'BUTTON-PURPOSE-CLARITY',
+      status: 'potential_issue',
+      provider_id: 'groq',
+      model_id: 'openai/gpt-oss-20b',
+    });
+    expect(aiJob).toMatchObject({
+      status: 'succeeded',
+      attempt_count: 1,
+      active_attempt_id: null,
+    });
+  });
+
+  it('rejects stale duplicate and late target-rule result assignments', () => {
+    ledger.createAnalysis({
+      analysisId: 'analysis-fence',
+      projectId: 'project-fence',
+      mode: 'distributed',
+      targetCeiling: 100,
+    });
+    ledger.createTarget({
+      targetId: 'target-fence',
+      analysisId: 'analysis-fence',
+      projectId: 'target-fence',
+      targetKind: 'button',
+    });
+    ledger.createAiTargetJob({
+      aiJobId: 'ai-fence',
+      analysisId: 'analysis-fence',
+      targetId: 'target-fence',
+      ruleIds: ['BUTTON-PURPOSE-CLARITY'],
+    });
+    ledger.claimAiTargetJob(
+      'ai-fence',
+      'ai-worker-1',
+      'attempt-fence',
+      'fence-current',
+      'groq',
+      'openai/gpt-oss-20b',
+    );
+
+    const staleResult = {
+      aiJobId: 'ai-fence',
+      attemptId: 'attempt-old',
+      fencingToken: 'fence-old',
+      targetId: 'target-fence',
+      ruleId: 'BUTTON-PURPOSE-CLARITY',
+      status: 'no_issue_detected' as const,
+      explanation: 'Not violation: The supplied text identifies the action.',
+      evidenceRefIds: [],
+      providerId: 'groq' as const,
+      modelId: 'openai/gpt-oss-20b' as const,
+      schemaVersion: 'schema-v2',
+    };
+    expect(() => ledger.submitTargetRuleResult(staleResult)).toThrow('stale or invalid');
+
+    ledger.completeAiTargetJob(
+      'ai-fence',
+      'attempt-fence',
+      'fence-current',
+      'cannot_be_assessed',
+    );
+    expect(() =>
+      ledger.submitTargetRuleResult({
+        ...staleResult,
+        attemptId: 'attempt-fence',
+        fencingToken: 'fence-current',
+      }),
+    ).toThrow('not in progress');
+  });
+
   it('creates durable batch, snapshot, job, rules, and evidence references', () => {
     const batch = createBatch();
     const created = ledger.createJob(jobInput(batch.batchId));

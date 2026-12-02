@@ -561,6 +561,25 @@ export function isCandidateEligible(
   if (candidate.documentedCapabilities.strictJsonSchemaModelSupport === 'unconfirmed') {
     return false;
   }
+  if (!isRecord(candidate.accountLimits)) {
+    return false;
+  }
+  for (const key of [
+    'requestsPerMinute',
+    'requestsPerDay',
+    'tokensPerMinute',
+    'tokensPerDay',
+  ] as const) {
+    const limit = candidate.accountLimits[key];
+    if (
+      limit !== null &&
+      (typeof limit !== 'number' ||
+        !Number.isSafeInteger(limit) ||
+        limit < 0)
+    ) {
+      return false;
+    }
+  }
 
   return (
     candidate.providerId === 'groq' ||

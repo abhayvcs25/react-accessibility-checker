@@ -4,6 +4,7 @@ import {
   MAX_ASSESSMENT_RESPONSE_BYTES,
   parseAssessmentResponse,
   validateAssessment,
+  validateMultiRuleAssessment,
   type AssessmentValidationContext,
 } from '../../src/ai/assessmentValidation.js';
 
@@ -168,6 +169,56 @@ describe('shared assessment normalization and validation', () => {
           assessment({ evidenceRefs: ['evidence-1', 'evidence-1'] }),
           context,
         ),
+      'semantic_invalid',
+    );
+  });
+
+  it('requires exactly every eligible rule in a schema-v2 multi-rule result', () => {
+    const multiContext = {
+      ...context,
+      schemaVersion: 'schema-v2',
+      allowedRuleIds: new Set(['rule-a', 'rule-b']),
+      allowedEvidenceRefIds: new Set(['evidence-1']),
+    };
+    const valid = {
+      targetId: 'target-1',
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-20b',
+      results: [
+        {
+          targetId: 'target-1',
+          ruleId: 'rule-a',
+          status: 'potential_issue',
+          explanation: 'Violation: Rule A is not satisfied.',
+          evidenceRefs: ['evidence-1'],
+          providerId: 'groq',
+          modelId: 'openai/gpt-oss-20b',
+        },
+        {
+          targetId: 'target-1',
+          ruleId: 'rule-b',
+          status: 'insufficient_context',
+          explanation: 'Insufficient context: Rule B evidence is absent.',
+          evidenceRefs: [],
+          providerId: 'groq',
+          modelId: 'openai/gpt-oss-20b',
+        },
+      ],
+    };
+    expect(validateMultiRuleAssessment(valid, multiContext)).toEqual(valid);
+
+    expectFailure(
+      () => validateMultiRuleAssessment({
+        ...valid,
+        results: [valid.results[0]],
+      }, multiContext),
+      'semantic_invalid',
+    );
+    expectFailure(
+      () => validateMultiRuleAssessment({
+        ...valid,
+        results: [...valid.results, valid.results[0]],
+      }, multiContext),
       'semantic_invalid',
     );
   });

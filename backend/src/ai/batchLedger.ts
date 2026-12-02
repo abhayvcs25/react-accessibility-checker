@@ -15,7 +15,7 @@ import {
 
 export type { JsonValue } from './assessmentValidation.js';
 
-const LEDGER_SCHEMA_VERSION = 2;
+const LEDGER_SCHEMA_VERSION = 3;
 const DEFAULT_RETENTION_DAYS = 7;
 const DEFAULT_ATTEMPT_LEASE_MS = 120_000;
 const MAX_NORMALIZED_RESULT_BYTES = 1_000_000;
@@ -50,6 +50,143 @@ export interface BatchLedgerOptions {
   retentionDays?: number;
   attemptLeaseMs?: number;
   environment?: NodeJS.ProcessEnv;
+}
+
+export interface CreateAnalysisInput {
+  analysisId: string;
+  projectId: string;
+  snapshotId?: string | null;
+  mode: 'local' | 'distributed';
+  targetCeiling: number;
+  extractedTargetCount?: number;
+  eligibleTargetCount?: number;
+}
+
+export interface AnalysisRecord {
+  analysisId: string;
+  projectId: string;
+  snapshotId: string | null;
+  mode: 'local' | 'distributed';
+  status: 'accepted' | 'in_progress' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
+  targetCeiling: number;
+  extractedTargetCount: number;
+  eligibleTargetCount: number;
+  queuedTargetCount: number;
+  completedTargetCount: number;
+  skippedTargetCount: number;
+  insufficientContextCount: number;
+  technicallyFailedCount: number;
+  createdAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+}
+
+export interface CreateArtifactInput {
+  artifactId: string;
+  analysisId: string;
+  filePath: string;
+  inputKind: 'native-html' | 'static-projection';
+  shellKind: 'user-html' | 'generated';
+  rootKind: 'native-html' | 'route-candidate' | 'unreferenced-module';
+  routePath?: string | null;
+  ibmStatus?: 'queued' | 'in_progress' | 'scanned' | 'not_scanned' | 'error';
+  sourceMapping: 'available' | 'unavailable';
+  errorMessage?: string | null;
+}
+
+export interface CreateTargetInput {
+  targetId: string;
+  analysisId: string;
+  projectId: string;
+  targetKind: string;
+  filePath?: string | null;
+  startLine?: number | null;
+  startColumn?: number | null;
+  endLine?: number | null;
+  endColumn?: number | null;
+  sourceExcerpt?: string | null;
+  domPath?: string | null;
+  htmlSnippet?: string | null;
+}
+
+export interface TargetRuleEligibilityInput {
+  analysisId: string;
+  targetId: string;
+  ruleId: string;
+  status: 'eligible' | 'skipped';
+  reason?: string | null;
+  evidenceRefIds?: readonly string[];
+}
+
+export interface CreateIbmArtifactJobInput {
+  ibmJobId: string;
+  analysisId: string;
+  artifactId: string;
+  workerInstanceId?: string | null;
+  fencingToken?: string | null;
+}
+
+export interface IbmFindingInput {
+  findingId: string;
+  ibmJobId: string;
+  artifactId: string;
+  ruleId: string;
+  level: string;
+  message?: string | null;
+  domPath?: string | null;
+  snippet?: string | null;
+  sourceFile?: string | null;
+  startLine?: number | null;
+  startColumn?: number | null;
+  endLine?: number | null;
+  endColumn?: number | null;
+}
+
+export interface CreateAiTargetJobInput {
+  aiJobId: string;
+  analysisId: string;
+  targetId: string;
+  ruleIds: readonly string[];
+  providerId?: AiProviderId;
+  modelId?: CandidateModelId;
+}
+
+export interface TargetRuleResultInput {
+  aiJobId: string;
+  attemptId: string;
+  fencingToken: string;
+  targetId: string;
+  ruleId: string;
+  status: 'potential_issue' | 'no_issue_detected' | 'insufficient_context';
+  explanation: string;
+  evidenceRefIds: readonly string[];
+  confidence?: number | null;
+  providerId: AiProviderId;
+  modelId: CandidateModelId;
+  schemaVersion: string;
+}
+
+export interface RegisterModelInput {
+  modelId: string;
+  providerId: AiProviderId;
+  verificationStatus: 'unverified' | 'partially_verified' | 'verified';
+  operatorEnabled: boolean;
+  credentialEnvName?: string | null;
+  apiFormat?: string | null;
+  contextTokens?: number | null;
+  maxOutputTokens?: number | null;
+  verifiedAt?: number | null;
+  metadata?: JsonValue;
+}
+
+export interface WorkerEventInput {
+  eventId: string;
+  workerInstanceId: string;
+  workerType: 'ibm' | 'ai';
+  jobId: string;
+  eventType: string;
+  fencingToken?: string | null;
+  payload?: JsonValue;
 }
 
 export interface CreateBatchInput {
@@ -121,6 +258,7 @@ export interface AttemptRecord {
   attemptId: string;
   jobId: string;
   attemptNumber: number;
+  fencingToken: string | null;
   status: AttemptStatus;
   requestStartedAt: number;
   responseReceivedAt: number | null;
@@ -161,10 +299,13 @@ export interface BeginAttemptOptions {
   acknowledgePossibleDuplicate?: boolean;
   estimatedInputTokens?: number;
   estimatedOutputTokens?: number;
+  workerInstanceId?: string;
+  fencingToken?: string;
 }
 
 export interface CompleteAttemptInput {
   status: Exclude<AttemptStatus, 'in_progress'>;
+  fencingToken?: string;
   providerRequestId?: string | null;
   httpStatus?: number | null;
   finishReason?: string | null;
@@ -423,6 +564,185 @@ export class BatchLedger {
     }
   }
 
+  private initializePhase2Schema(): void {
+    this.transaction(() => {
+      const fencingColumn = this.database
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('attempts') WHERE name = 'fencing_token';",
+        )
+        .get();
+      if (!fencingColumn) {
+        this.database.exec('ALTER TABLE attempts ADD COLUMN fencing_token TEXT;');
+      }
+      this.database.exec(`
+        CREATE TABLE IF NOT EXISTS distributed_analyses (
+          analysis_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          snapshot_id TEXT,
+          mode TEXT NOT NULL CHECK (mode IN ('local', 'distributed')),
+          status TEXT NOT NULL CHECK (status IN ('accepted', 'in_progress', 'succeeded', 'partial', 'failed', 'cancelled')),
+          target_ceiling INTEGER NOT NULL CHECK (target_ceiling >= 1),
+          extracted_target_count INTEGER NOT NULL DEFAULT 0 CHECK (extracted_target_count >= 0),
+          eligible_target_count INTEGER NOT NULL DEFAULT 0 CHECK (eligible_target_count >= 0),
+          queued_target_count INTEGER NOT NULL DEFAULT 0 CHECK (queued_target_count >= 0),
+          completed_target_count INTEGER NOT NULL DEFAULT 0 CHECK (completed_target_count >= 0),
+          skipped_target_count INTEGER NOT NULL DEFAULT 0 CHECK (skipped_target_count >= 0),
+          insufficient_context_count INTEGER NOT NULL DEFAULT 0 CHECK (insufficient_context_count >= 0),
+          technically_failed_count INTEGER NOT NULL DEFAULT 0 CHECK (technically_failed_count >= 0),
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          completed_at INTEGER
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS analysis_artifacts (
+          artifact_id TEXT PRIMARY KEY,
+          analysis_id TEXT NOT NULL REFERENCES distributed_analyses(analysis_id) ON DELETE CASCADE,
+          file_path TEXT NOT NULL,
+          input_kind TEXT NOT NULL CHECK (input_kind IN ('native-html', 'static-projection')),
+          shell_kind TEXT NOT NULL CHECK (shell_kind IN ('user-html', 'generated')),
+          root_kind TEXT NOT NULL CHECK (root_kind IN ('native-html', 'route-candidate', 'unreferenced-module')),
+          route_path TEXT,
+          ibm_status TEXT NOT NULL CHECK (ibm_status IN ('queued', 'in_progress', 'scanned', 'not_scanned', 'error')),
+          error_message TEXT,
+          source_mapping TEXT NOT NULL CHECK (source_mapping IN ('available', 'unavailable')),
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          UNIQUE (analysis_id, file_path, input_kind, shell_kind)
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS analysis_targets (
+          target_id TEXT PRIMARY KEY,
+          analysis_id TEXT NOT NULL REFERENCES distributed_analyses(analysis_id) ON DELETE CASCADE,
+          project_id TEXT NOT NULL,
+          target_kind TEXT NOT NULL,
+          file_path TEXT,
+          start_line INTEGER CHECK (start_line IS NULL OR start_line > 0),
+          start_column INTEGER CHECK (start_column IS NULL OR start_column >= 0),
+          end_line INTEGER CHECK (end_line IS NULL OR end_line > 0),
+          end_column INTEGER CHECK (end_column IS NULL OR end_column >= 0),
+          source_excerpt TEXT,
+          dom_path TEXT,
+          html_snippet TEXT,
+          created_at INTEGER NOT NULL,
+          UNIQUE (analysis_id, project_id)
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS target_rule_eligibility (
+          analysis_id TEXT NOT NULL REFERENCES distributed_analyses(analysis_id) ON DELETE CASCADE,
+          target_id TEXT NOT NULL REFERENCES analysis_targets(target_id) ON DELETE CASCADE,
+          rule_id TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('eligible', 'skipped')),
+          reason TEXT,
+          evidence_ref_ids_json TEXT NOT NULL DEFAULT '[]',
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (target_id, rule_id)
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS ibm_artifact_jobs (
+          ibm_job_id TEXT PRIMARY KEY,
+          analysis_id TEXT NOT NULL REFERENCES distributed_analyses(analysis_id) ON DELETE CASCADE,
+          artifact_id TEXT NOT NULL REFERENCES analysis_artifacts(artifact_id) ON DELETE CASCADE,
+          status TEXT NOT NULL CHECK (status IN ('queued', 'in_progress', 'succeeded', 'partial', 'failed')),
+          worker_instance_id TEXT,
+          fencing_token TEXT,
+          lease_expires_at INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          completed_at INTEGER,
+          UNIQUE (analysis_id, artifact_id)
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS ibm_findings (
+          finding_id TEXT PRIMARY KEY,
+          ibm_job_id TEXT NOT NULL REFERENCES ibm_artifact_jobs(ibm_job_id) ON DELETE CASCADE,
+          artifact_id TEXT NOT NULL REFERENCES analysis_artifacts(artifact_id) ON DELETE CASCADE,
+          rule_id TEXT NOT NULL,
+          level TEXT NOT NULL,
+          message TEXT,
+          dom_path TEXT,
+          snippet TEXT,
+          source_file TEXT,
+          start_line INTEGER CHECK (start_line IS NULL OR start_line > 0),
+          start_column INTEGER CHECK (start_column IS NULL OR start_column >= 0),
+          end_line INTEGER CHECK (end_line IS NULL OR end_line > 0),
+          end_column INTEGER CHECK (end_column IS NULL OR end_column >= 0),
+          created_at INTEGER NOT NULL,
+          UNIQUE (ibm_job_id, finding_id)
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS ai_target_jobs (
+          ai_job_id TEXT PRIMARY KEY,
+          analysis_id TEXT NOT NULL REFERENCES distributed_analyses(analysis_id) ON DELETE CASCADE,
+          target_id TEXT NOT NULL REFERENCES analysis_targets(target_id) ON DELETE CASCADE,
+          status TEXT NOT NULL CHECK (status IN ('queued', 'in_progress', 'succeeded', 'partial', 'cannot_be_assessed', 'failed')),
+          attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0 AND attempt_count <= 3),
+          active_attempt_id TEXT,
+          worker_instance_id TEXT,
+          model_id TEXT,
+          provider_id TEXT,
+          fencing_token TEXT,
+          lease_expires_at INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          completed_at INTEGER,
+          UNIQUE (analysis_id, target_id)
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS target_rule_results (
+          result_id TEXT PRIMARY KEY,
+          ai_job_id TEXT NOT NULL REFERENCES ai_target_jobs(ai_job_id) ON DELETE CASCADE,
+          attempt_id TEXT,
+          target_id TEXT NOT NULL,
+          rule_id TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('potential_issue', 'no_issue_detected', 'insufficient_context')),
+          explanation TEXT NOT NULL,
+          evidence_ref_ids_json TEXT NOT NULL,
+          confidence REAL CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+          provider_id TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          schema_version TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (ai_job_id, rule_id)
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS model_registry (
+          model_id TEXT PRIMARY KEY,
+          provider_id TEXT NOT NULL,
+          verification_status TEXT NOT NULL CHECK (verification_status IN ('unverified', 'partially_verified', 'verified')),
+          operator_enabled INTEGER NOT NULL DEFAULT 0 CHECK (operator_enabled IN (0, 1)),
+          credential_env_name TEXT,
+          api_format TEXT,
+          context_tokens INTEGER CHECK (context_tokens IS NULL OR context_tokens > 0),
+          max_output_tokens INTEGER CHECK (max_output_tokens IS NULL OR max_output_tokens > 0),
+          verified_at INTEGER,
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          updated_at INTEGER NOT NULL
+        ) STRICT;
+
+        CREATE TABLE IF NOT EXISTS worker_events (
+          event_id TEXT PRIMARY KEY,
+          worker_instance_id TEXT NOT NULL,
+          worker_type TEXT NOT NULL CHECK (worker_type IN ('ibm', 'ai')),
+          job_id TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          fencing_token TEXT,
+          payload_json TEXT NOT NULL DEFAULT '{}',
+          created_at INTEGER NOT NULL,
+          UNIQUE (worker_instance_id, job_id, event_type, created_at)
+        ) STRICT;
+
+        CREATE INDEX IF NOT EXISTS idx_analysis_artifacts_analysis ON analysis_artifacts(analysis_id, ibm_status);
+        CREATE INDEX IF NOT EXISTS idx_analysis_targets_analysis ON analysis_targets(analysis_id);
+        CREATE INDEX IF NOT EXISTS idx_target_rules_target_status ON target_rule_eligibility(target_id, status);
+        CREATE INDEX IF NOT EXISTS idx_ibm_jobs_status ON ibm_artifact_jobs(status, lease_expires_at);
+        CREATE INDEX IF NOT EXISTS idx_ai_jobs_status ON ai_target_jobs(status, lease_expires_at);
+        CREATE INDEX IF NOT EXISTS idx_rule_results_job ON target_rule_results(ai_job_id, rule_id);
+        CREATE INDEX IF NOT EXISTS idx_worker_events_job ON worker_events(job_id, created_at);
+        PRAGMA user_version = 3;
+      `);
+    });
+  }
+
   private initializeSchema(existingFile: boolean): void {
     const versionRow = this.database
       .prepare('PRAGMA user_version;')
@@ -433,16 +753,40 @@ export class BatchLedger {
     }
     if (version === 1) {
       this.transaction(() => {
+        for (const column of [
+          'owner_process_id',
+          'owner_host',
+          'owner_instance_id',
+          'lease_expires_at',
+          'fencing_token',
+        ]) {
+          const exists = this.database
+            .prepare(
+              `SELECT 1 FROM pragma_table_info('attempts') WHERE name = ?;`,
+            )
+            .get(column);
+          if (!exists) {
+            const columnType = column === 'owner_process_id'
+              ? 'INTEGER'
+              : column === 'lease_expires_at'
+                ? 'INTEGER'
+                : 'TEXT';
+            this.database.exec(
+              `ALTER TABLE attempts ADD COLUMN ${column} ${columnType};`,
+            );
+          }
+        }
         this.database.exec(`
-          ALTER TABLE attempts ADD COLUMN owner_process_id INTEGER;
-          ALTER TABLE attempts ADD COLUMN owner_host TEXT;
-          ALTER TABLE attempts ADD COLUMN owner_instance_id TEXT;
-          ALTER TABLE attempts ADD COLUMN lease_expires_at INTEGER;
-          CREATE UNIQUE INDEX idx_one_active_attempt_per_job
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_attempt_per_job
             ON attempts(job_id) WHERE status = 'in_progress';
         `);
-        this.database.exec(`PRAGMA user_version = ${LEDGER_SCHEMA_VERSION};`);
+        this.database.exec(`PRAGMA user_version = 2;`);
       });
+      this.initializePhase2Schema();
+      return;
+    }
+    if (version === 2) {
+      this.initializePhase2Schema();
       return;
     }
     if (version !== 0) {
@@ -584,7 +928,544 @@ export class BatchLedger {
         CREATE UNIQUE INDEX idx_one_active_attempt_per_job
           ON attempts(job_id) WHERE status = 'in_progress';
       `);
-      this.database.exec(`PRAGMA user_version = ${LEDGER_SCHEMA_VERSION};`);
+      this.database.exec('PRAGMA user_version = 2;');
+    });
+    this.initializePhase2Schema();
+  }
+
+  createAnalysis(input: CreateAnalysisInput): AnalysisRecord {
+    requiredText(input.analysisId, 'analysisId');
+    requiredText(input.projectId, 'projectId');
+    if (!Number.isSafeInteger(input.targetCeiling) || input.targetCeiling < 1) {
+      throw new RangeError('targetCeiling must be a positive integer.');
+    }
+    for (const [name, value] of [
+      ['extractedTargetCount', input.extractedTargetCount ?? 0],
+      ['eligibleTargetCount', input.eligibleTargetCount ?? 0],
+    ] as const) {
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new RangeError(`${name} must be a non-negative integer.`);
+      }
+    }
+    const now = Date.now();
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO distributed_analyses (
+          analysis_id, project_id, snapshot_id, mode, status, target_ceiling,
+          extracted_target_count, eligible_target_count, queued_target_count,
+          completed_target_count, skipped_target_count, insufficient_context_count,
+          technically_failed_count, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'accepted', ?, ?, ?, 0, 0, 0, 0, 0, ?, ?)
+        ON CONFLICT(analysis_id) DO UPDATE SET
+          project_id = excluded.project_id,
+          snapshot_id = COALESCE(excluded.snapshot_id, distributed_analyses.snapshot_id),
+          mode = excluded.mode,
+          target_ceiling = excluded.target_ceiling,
+          extracted_target_count = excluded.extracted_target_count,
+          eligible_target_count = excluded.eligible_target_count,
+          updated_at = excluded.updated_at;
+      `).run(
+        input.analysisId,
+        input.projectId,
+        input.snapshotId ?? null,
+        input.mode,
+        input.targetCeiling,
+        input.extractedTargetCount ?? 0,
+        input.eligibleTargetCount ?? 0,
+        now,
+        now,
+      );
+    });
+    const analysis = this.getAnalysis(input.analysisId);
+    if (!analysis) throw new Error('The analysis could not be read back.');
+    return analysis;
+  }
+
+  getAnalysis(analysisId: string): AnalysisRecord | undefined {
+    this.assertOpen();
+    requiredText(analysisId, 'analysisId');
+    const row = this.database
+      .prepare('SELECT * FROM distributed_analyses WHERE analysis_id = ?;')
+      .get(analysisId) as DatabaseRow | undefined;
+    if (!row) return undefined;
+    return {
+      analysisId: toText(row.analysis_id),
+      projectId: toText(row.project_id),
+      snapshotId: toNullableText(row.snapshot_id),
+      mode: toText(row.mode) as 'local' | 'distributed',
+      status: toText(row.status) as AnalysisRecord['status'],
+      targetCeiling: toNumber(row.target_ceiling),
+      extractedTargetCount: toNumber(row.extracted_target_count),
+      eligibleTargetCount: toNumber(row.eligible_target_count),
+      queuedTargetCount: toNumber(row.queued_target_count),
+      completedTargetCount: toNumber(row.completed_target_count),
+      skippedTargetCount: toNumber(row.skipped_target_count),
+      insufficientContextCount: toNumber(row.insufficient_context_count),
+      technicallyFailedCount: toNumber(row.technically_failed_count),
+      createdAt: toNumber(row.created_at),
+      updatedAt: toNumber(row.updated_at),
+      completedAt: toNullableNumber(row.completed_at),
+    };
+  }
+
+  createArtifact(input: CreateArtifactInput): void {
+    requiredText(input.artifactId, 'artifactId');
+    requiredText(input.analysisId, 'analysisId');
+    requiredText(input.filePath, 'filePath');
+    if (!this.getAnalysis(input.analysisId)) throw new Error('The analysis was not found.');
+    const now = Date.now();
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO analysis_artifacts (
+          artifact_id, analysis_id, file_path, input_kind, shell_kind, root_kind,
+          route_path, ibm_status, error_message, source_mapping, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(artifact_id) DO UPDATE SET
+          file_path = excluded.file_path,
+          input_kind = excluded.input_kind,
+          shell_kind = excluded.shell_kind,
+          root_kind = excluded.root_kind,
+          route_path = excluded.route_path,
+          ibm_status = excluded.ibm_status,
+          error_message = excluded.error_message,
+          source_mapping = excluded.source_mapping,
+          updated_at = excluded.updated_at;
+      `).run(
+        input.artifactId,
+        input.analysisId,
+        input.filePath,
+        input.inputKind,
+        input.shellKind,
+        input.rootKind,
+        input.routePath ?? null,
+        input.ibmStatus ?? 'queued',
+        input.errorMessage ?? null,
+        input.sourceMapping,
+        now,
+        now,
+      );
+    });
+  }
+
+  createTarget(input: CreateTargetInput): void {
+    requiredText(input.targetId, 'targetId');
+    requiredText(input.analysisId, 'analysisId');
+    requiredText(input.projectId, 'projectId');
+    requiredText(input.targetKind, 'targetKind');
+    if (!this.getAnalysis(input.analysisId)) throw new Error('The analysis was not found.');
+    const now = Date.now();
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO analysis_targets (
+          target_id, analysis_id, project_id, target_kind, file_path,
+          start_line, start_column, end_line, end_column, source_excerpt,
+          dom_path, html_snippet, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(target_id) DO UPDATE SET
+          analysis_id = excluded.analysis_id,
+          project_id = excluded.project_id,
+          target_kind = excluded.target_kind,
+          file_path = excluded.file_path,
+          start_line = excluded.start_line,
+          start_column = excluded.start_column,
+          end_line = excluded.end_line,
+          end_column = excluded.end_column,
+          source_excerpt = excluded.source_excerpt,
+          dom_path = excluded.dom_path,
+          html_snippet = excluded.html_snippet;
+      `).run(
+        input.targetId,
+        input.analysisId,
+        input.projectId,
+        input.targetKind,
+        input.filePath ?? null,
+        input.startLine ?? null,
+        input.startColumn ?? null,
+        input.endLine ?? null,
+        input.endColumn ?? null,
+        input.sourceExcerpt ?? null,
+        input.domPath ?? null,
+        input.htmlSnippet ?? null,
+        now,
+      );
+    });
+  }
+
+  setTargetRuleEligibility(input: TargetRuleEligibilityInput): void {
+    requiredText(input.analysisId, 'analysisId');
+    requiredText(input.targetId, 'targetId');
+    requiredText(input.ruleId, 'ruleId');
+    const evidenceRefIds = [...new Set(
+      (input.evidenceRefIds ?? []).map((id) => requiredText(id, 'evidenceRefId')),
+    )].sort();
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO target_rule_eligibility (
+          analysis_id, target_id, rule_id, status, reason, evidence_ref_ids_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(target_id, rule_id) DO UPDATE SET
+          analysis_id = excluded.analysis_id,
+          status = excluded.status,
+          reason = excluded.reason,
+          evidence_ref_ids_json = excluded.evidence_ref_ids_json,
+          created_at = excluded.created_at;
+      `).run(
+        input.analysisId,
+        input.targetId,
+        input.ruleId,
+        input.status,
+        input.reason ?? null,
+        serializeCanonical(evidenceRefIds),
+        Date.now(),
+      );
+    });
+  }
+
+  persistTargetRuleEligibility(input: TargetRuleEligibilityInput): void {
+    this.setTargetRuleEligibility(input);
+  }
+
+  createIbmArtifactJob(input: CreateIbmArtifactJobInput): void {
+    requiredText(input.ibmJobId, 'ibmJobId');
+    requiredText(input.analysisId, 'analysisId');
+    requiredText(input.artifactId, 'artifactId');
+    if (input.fencingToken !== undefined && input.fencingToken !== null) {
+      requiredText(input.fencingToken, 'fencingToken');
+    }
+    const now = Date.now();
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO ibm_artifact_jobs (
+          ibm_job_id, analysis_id, artifact_id, status, worker_instance_id,
+          fencing_token, created_at, updated_at
+        ) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)
+        ON CONFLICT(analysis_id, artifact_id) DO NOTHING;
+      `).run(
+        input.ibmJobId,
+        input.analysisId,
+        input.artifactId,
+        input.workerInstanceId ?? null,
+        input.fencingToken ?? null,
+        now,
+        now,
+      );
+    });
+  }
+
+  recordIbmFinding(input: IbmFindingInput): void {
+    requiredText(input.findingId, 'findingId');
+    requiredText(input.ibmJobId, 'ibmJobId');
+    requiredText(input.artifactId, 'artifactId');
+    requiredText(input.ruleId, 'ruleId');
+    requiredText(input.level, 'level');
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO ibm_findings (
+          finding_id, ibm_job_id, artifact_id, rule_id, level, message,
+          dom_path, snippet, source_file, start_line, start_column,
+          end_line, end_column, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(ibm_job_id, finding_id) DO NOTHING;
+      `).run(
+        input.findingId,
+        input.ibmJobId,
+        input.artifactId,
+        input.ruleId,
+        input.level,
+        input.message ?? null,
+        input.domPath ?? null,
+        input.snippet ?? null,
+        input.sourceFile ?? null,
+        input.startLine ?? null,
+        input.startColumn ?? null,
+        input.endLine ?? null,
+        input.endColumn ?? null,
+        Date.now(),
+      );
+    });
+  }
+
+  createAiTargetJob(input: CreateAiTargetJobInput): void {
+    requiredText(input.aiJobId, 'aiJobId');
+    requiredText(input.analysisId, 'analysisId');
+    requiredText(input.targetId, 'targetId');
+    const ruleIds = [...new Set(input.ruleIds.map((id) => requiredText(id, 'ruleId')))];
+    if (ruleIds.length === 0) throw new TypeError('At least one eligible rule is required.');
+    const now = Date.now();
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO ai_target_jobs (
+          ai_job_id, analysis_id, target_id, status, attempt_count,
+          model_id, provider_id, created_at, updated_at
+        ) VALUES (?, ?, ?, 'queued', 0, ?, ?, ?, ?)
+        ON CONFLICT(analysis_id, target_id) DO NOTHING;
+      `).run(
+        input.aiJobId,
+        input.analysisId,
+        input.targetId,
+        input.modelId ?? null,
+        input.providerId ?? null,
+        now,
+        now,
+      );
+      const aiJobRow = this.database
+        .prepare('SELECT ai_job_id FROM ai_target_jobs WHERE analysis_id = ? AND target_id = ?;')
+        .get(input.analysisId, input.targetId) as DatabaseRow;
+      const aiJobId = toText(aiJobRow.ai_job_id);
+      for (const ruleId of ruleIds) {
+        this.database.prepare(`
+          INSERT INTO target_rule_eligibility (
+            analysis_id, target_id, rule_id, status, reason, evidence_ref_ids_json, created_at
+          ) VALUES (?, ?, ?, 'eligible', NULL, '[]', ?)
+          ON CONFLICT(target_id, rule_id) DO UPDATE SET
+            status = 'eligible',
+            reason = NULL;
+        `).run(input.analysisId, input.targetId, ruleId, now);
+      }
+      void aiJobId;
+    });
+  }
+
+  claimAiTargetJob(
+    aiJobId: string,
+    workerInstanceId: string,
+    attemptId: string,
+    fencingToken: string,
+    providerId: AiProviderId,
+    modelId: CandidateModelId,
+  ): void {
+    requiredText(aiJobId, 'aiJobId');
+    requiredText(workerInstanceId, 'workerInstanceId');
+    requiredText(attemptId, 'attemptId');
+    requiredText(fencingToken, 'fencingToken');
+    const now = Date.now();
+    this.transaction(() => {
+      const row = this.database
+        .prepare('SELECT status, attempt_count, active_attempt_id, fencing_token FROM ai_target_jobs WHERE ai_job_id = ?;')
+        .get(aiJobId) as DatabaseRow | undefined;
+      if (!row) throw new Error('The AI target job was not found.');
+      if (toText(row.status) !== 'queued' && toText(row.status) !== 'in_progress') {
+        throw new Error('The AI target job is not claimable.');
+      }
+      if (toNullableText(row.active_attempt_id) !== null &&
+          toNullableText(row.active_attempt_id) !== attemptId) {
+        throw new Error('The AI target already has an active attempt.');
+      }
+      const attemptCount = toNumber(row.attempt_count);
+      if (attemptCount >= 3) throw new Error('A target is limited to three model attempts.');
+      const claim = this.database.prepare(`
+        UPDATE ai_target_jobs SET
+          status = 'in_progress',
+          attempt_count = ?,
+          active_attempt_id = ?,
+          worker_instance_id = ?,
+          provider_id = ?,
+          model_id = ?,
+          fencing_token = ?,
+          lease_expires_at = ?,
+          updated_at = ?
+        WHERE ai_job_id = ?;
+      `).run(
+        attemptCount + 1,
+        attemptId,
+        workerInstanceId,
+        providerId,
+        modelId,
+        fencingToken,
+        now + this.attemptLeaseMs,
+        now,
+        aiJobId,
+      );
+      if (claim.changes !== 1) throw new Error('The AI target claim could not be recorded.');
+    });
+  }
+
+  submitTargetRuleResults(results: readonly TargetRuleResultInput[]): void {
+    if (!Array.isArray(results) || results.length === 0) {
+      throw new TypeError('At least one target-rule result is required.');
+    }
+    const aiJobId = results[0].aiJobId;
+    const now = Date.now();
+    this.transaction(() => {
+      const job = this.database
+        .prepare(
+          `SELECT target_id, status, active_attempt_id, fencing_token
+           FROM ai_target_jobs WHERE ai_job_id = ?;`,
+        )
+        .get(aiJobId) as DatabaseRow | undefined;
+      if (!job) throw new Error('The AI target job was not found.');
+      if (toText(job.status) !== 'in_progress') {
+        throw new Error('The AI target job is not in progress.');
+      }
+      const activeAttemptId = toNullableText(job.active_attempt_id);
+      const activeFencingToken = toNullableText(job.fencing_token);
+      if (!activeAttemptId || !activeFencingToken) {
+        throw new Error('The AI target job has no active assignment.');
+      }
+      const eligibleRows = this.database.prepare(`
+        SELECT rule_id FROM target_rule_eligibility
+        WHERE target_id = ? AND status = 'eligible';
+      `).all(toText(job.target_id)) as DatabaseRow[];
+      const eligibleRuleIds = new Set(eligibleRows.map((row) => toText(row.rule_id)));
+      const submittedRuleIds = new Set<string>();
+
+      for (const result of results) {
+        if (result.aiJobId !== aiJobId) throw new Error('All results must belong to the same AI target job.');
+        if (result.attemptId !== activeAttemptId) throw new Error('The result attempt is stale or invalid.');
+        if (result.fencingToken !== activeFencingToken) throw new Error('The result fencing token is stale or invalid.');
+        if (result.targetId !== toText(job.target_id)) throw new Error('The result target does not match the AI job.');
+        if (!eligibleRuleIds.has(result.ruleId)) throw new Error('The result rule is not eligible for this target.');
+        if (submittedRuleIds.has(result.ruleId)) throw new Error('Duplicate target-rule results are not allowed.');
+        submittedRuleIds.add(result.ruleId);
+        if (result.confidence !== undefined && result.confidence !== null &&
+            (!Number.isFinite(result.confidence) || result.confidence < 0 || result.confidence > 1)) {
+          throw new RangeError('confidence must be between 0 and 1.');
+        }
+      }
+      if (submittedRuleIds.size !== eligibleRuleIds.size ||
+          [...eligibleRuleIds].some((ruleId) => !submittedRuleIds.has(ruleId))) {
+        throw new Error('The result set must include every eligible rule exactly once.');
+      }
+      for (const result of results) {
+        const evidenceRefIds = [...new Set(
+          result.evidenceRefIds.map((id: string) => requiredText(id, 'evidenceRefId')),
+        )].sort();
+        const resultId = randomUUID();
+        this.database.prepare(`
+          INSERT INTO target_rule_results (
+            result_id, ai_job_id, attempt_id, target_id, rule_id, status,
+            explanation, evidence_ref_ids_json, confidence, provider_id, model_id,
+            schema_version, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(ai_job_id, rule_id) DO NOTHING;
+        `).run(
+          resultId,
+          aiJobId,
+          result.attemptId,
+          result.targetId,
+          result.ruleId,
+          result.status,
+          requiredText(result.explanation, 'explanation'),
+          serializeCanonical(evidenceRefIds),
+          result.confidence ?? null,
+          result.providerId,
+          result.modelId,
+          requiredText(result.schemaVersion, 'schemaVersion'),
+          now,
+        );
+      }
+      this.database.prepare(`
+        UPDATE ai_target_jobs SET
+          status = 'succeeded',
+          active_attempt_id = NULL,
+          fencing_token = NULL,
+          lease_expires_at = NULL,
+          completed_at = ?,
+          updated_at = ?
+        WHERE ai_job_id = ?;
+      `).run(now, now, aiJobId);
+    });
+  }
+
+  submitTargetRuleResult(result: TargetRuleResultInput): void {
+    this.submitTargetRuleResults([result]);
+  }
+
+  completeAiTargetJob(
+    aiJobId: string,
+    attemptId: string,
+    fencingToken: string,
+    status: 'succeeded' | 'partial' | 'cannot_be_assessed' | 'failed',
+  ): void {
+    requiredText(aiJobId, 'aiJobId');
+    requiredText(attemptId, 'attemptId');
+    requiredText(fencingToken, 'fencingToken');
+    this.transaction(() => {
+      const row = this.database.prepare(`
+        SELECT status, active_attempt_id, fencing_token
+        FROM ai_target_jobs WHERE ai_job_id = ?;
+      `).get(aiJobId) as DatabaseRow | undefined;
+      if (!row) throw new Error('The AI target job was not found.');
+      if (toText(row.status) !== 'in_progress') throw new Error('The AI target job is not in progress.');
+      if (toNullableText(row.active_attempt_id) !== attemptId) throw new Error('The AI target attempt is stale.');
+      if (toNullableText(row.fencing_token) !== fencingToken) throw new Error('The AI target fencing token is stale.');
+      const now = Date.now();
+      this.database.prepare(`
+        UPDATE ai_target_jobs SET
+          status = ?,
+          active_attempt_id = NULL,
+          fencing_token = NULL,
+          lease_expires_at = NULL,
+          completed_at = ?,
+          updated_at = ?
+        WHERE ai_job_id = ?;
+      `).run(status, now, now, aiJobId);
+    });
+  }
+
+  registerModel(input: RegisterModelInput): void {
+    requiredText(input.modelId, 'modelId');
+    const now = Date.now();
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO model_registry (
+          model_id, provider_id, verification_status, operator_enabled,
+          credential_env_name, api_format, context_tokens, max_output_tokens,
+          verified_at, metadata_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(model_id) DO UPDATE SET
+          provider_id = excluded.provider_id,
+          verification_status = excluded.verification_status,
+          operator_enabled = excluded.operator_enabled,
+          credential_env_name = excluded.credential_env_name,
+          api_format = excluded.api_format,
+          context_tokens = excluded.context_tokens,
+          max_output_tokens = excluded.max_output_tokens,
+          verified_at = excluded.verified_at,
+          metadata_json = excluded.metadata_json,
+          updated_at = excluded.updated_at;
+      `).run(
+        input.modelId,
+        input.providerId,
+        input.verificationStatus,
+        input.operatorEnabled ? 1 : 0,
+        input.credentialEnvName ?? null,
+        input.apiFormat ?? null,
+        input.contextTokens ?? null,
+        input.maxOutputTokens ?? null,
+        input.verifiedAt ?? null,
+        serializeCanonical(input.metadata ?? {}),
+        now,
+      );
+    });
+  }
+
+  upsertModelRegistry(input: RegisterModelInput): void {
+    this.registerModel(input);
+  }
+
+  recordWorkerEvent(input: WorkerEventInput): void {
+    requiredText(input.eventId, 'eventId');
+    requiredText(input.workerInstanceId, 'workerInstanceId');
+    requiredText(input.jobId, 'jobId');
+    requiredText(input.eventType, 'eventType');
+    this.transaction(() => {
+      this.database.prepare(`
+        INSERT INTO worker_events (
+          event_id, worker_instance_id, worker_type, job_id, event_type,
+          fencing_token, payload_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(worker_instance_id, job_id, event_type, created_at) DO NOTHING;
+      `).run(
+        input.eventId,
+        input.workerInstanceId,
+        input.workerType,
+        input.jobId,
+        input.eventType,
+        input.fencingToken ?? null,
+        serializeCanonical(input.payload ?? {}),
+        Date.now(),
+      );
     });
   }
 
@@ -855,6 +1736,10 @@ export class BatchLedger {
     assertTokenCount(options.estimatedOutputTokens, 'estimatedOutputTokens');
     const now = Date.now();
     const attemptId = randomUUID();
+    const fencingToken = options.fencingToken?.trim() || randomUUID();
+    if (options.workerInstanceId !== undefined) {
+      requiredText(options.workerInstanceId, 'workerInstanceId');
+    }
     this.transaction(() => {
       const job = this.database
         .prepare('SELECT status FROM jobs WHERE job_id = ?;')
@@ -888,14 +1773,17 @@ export class BatchLedger {
         )
         .get(jobId) as DatabaseRow;
       const attemptNumber = toNumber(attemptNumberRow.next_attempt);
+      if (attemptNumber > 3) {
+        throw new Error('A target is limited to three distinct model attempts.');
+      }
       this.database
         .prepare(
           `INSERT INTO attempts (
              attempt_id, job_id, attempt_number, status, request_started_at,
              estimated_input_tokens, estimated_output_tokens,
              validation_status, owner_process_id, owner_host, owner_instance_id,
-             lease_expires_at
-           ) VALUES (?, ?, ?, 'in_progress', ?, ?, ?, 'not_run', ?, ?, ?, ?);`,
+             lease_expires_at, fencing_token
+           ) VALUES (?, ?, ?, 'in_progress', ?, ?, ?, 'not_run', ?, ?, ?, ?, ?);`,
         )
         .run(
           attemptId,
@@ -906,8 +1794,9 @@ export class BatchLedger {
           options.estimatedOutputTokens ?? null,
           this.ownerProcessId,
           this.ownerHost,
-          this.ownerInstanceId,
+          options.workerInstanceId?.trim() || this.ownerInstanceId,
           now + this.attemptLeaseMs,
+          fencingToken,
         );
       this.database
         .prepare(
@@ -925,9 +1814,12 @@ export class BatchLedger {
     return attempt;
   }
 
-  renewAttemptLease(jobId: string, attemptId: string): number {
+  renewAttemptLease(jobId: string, attemptId: string, fencingToken?: string): number {
     requiredText(jobId, 'jobId');
     requiredText(attemptId, 'attemptId');
+    if (fencingToken !== undefined) {
+      requiredText(fencingToken, 'fencingToken');
+    }
     const now = Date.now();
     const renewed = this.transaction(() =>
       this.database
@@ -936,19 +1828,32 @@ export class BatchLedger {
            WHERE attempt_id = ? AND job_id = ? AND status = 'in_progress'
              AND owner_process_id = ? AND owner_host = ?
              AND owner_instance_id = ?
+             ${fencingToken === undefined ? '' : 'AND fencing_token = ?'}
              AND EXISTS (
                SELECT 1 FROM jobs
                WHERE jobs.job_id = attempts.job_id AND jobs.status = 'in_progress'
              );`,
         )
-        .run(
-          now + this.attemptLeaseMs,
-          attemptId,
-          jobId,
-          this.ownerProcessId,
-          this.ownerHost,
-          this.ownerInstanceId,
-        ).changes,
+        .run(...(
+          fencingToken === undefined
+            ? [
+                now + this.attemptLeaseMs,
+                attemptId,
+                jobId,
+                this.ownerProcessId,
+                this.ownerHost,
+                this.ownerInstanceId,
+              ]
+            : [
+                now + this.attemptLeaseMs,
+                attemptId,
+                jobId,
+                this.ownerProcessId,
+                this.ownerHost,
+                this.ownerInstanceId,
+                fencingToken,
+              ]
+        )).changes,
     );
     if (renewed !== 1) {
       throw new Error('The attempt lease is no longer owned by this ledger process.');
@@ -1023,7 +1928,8 @@ export class BatchLedger {
       const attempt = this.database
         .prepare(
           `SELECT status, owner_process_id, owner_host, owner_instance_id,
-                  estimated_input_tokens, estimated_output_tokens
+                  estimated_input_tokens, estimated_output_tokens,
+                  lease_expires_at, fencing_token
            FROM attempts WHERE attempt_id = ? AND job_id = ?;`,
         )
         .get(attemptId, jobId) as DatabaseRow | undefined;
@@ -1036,6 +1942,12 @@ export class BatchLedger {
         toNullableText(attempt.owner_instance_id) !== this.ownerInstanceId
       ) {
         throw new Error('The attempt is no longer owned by this ledger process.');
+      }
+      if (input.fencingToken !== undefined) {
+        requiredText(input.fencingToken, 'fencingToken');
+        if (toNullableText(attempt.fencing_token) !== input.fencingToken) {
+          throw new Error('The attempt fencing token is stale or invalid.');
+        }
       }
       const estimatedInputTokens =
         input.estimatedInputTokens ??
@@ -1282,6 +2194,7 @@ export class BatchLedger {
       attemptId: toText(row.attempt_id),
       jobId: toText(row.job_id),
       attemptNumber: toNumber(row.attempt_number),
+      fencingToken: toNullableText(row.fencing_token),
       status: toText(row.status) as AttemptStatus,
       requestStartedAt: toNumber(row.request_started_at),
       responseReceivedAt: toNullableNumber(row.response_received_at),
@@ -1337,6 +2250,7 @@ export class BatchLedger {
       attemptId: toText(row.attempt_id),
       jobId: toText(row.job_id),
       attemptNumber: toNumber(row.attempt_number),
+      fencingToken: toNullableText(row.fencing_token),
       status: toText(row.status) as AttemptStatus,
       requestStartedAt: toNumber(row.request_started_at),
       responseReceivedAt: toNullableNumber(row.response_received_at),
