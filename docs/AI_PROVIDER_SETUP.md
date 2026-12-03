@@ -1,15 +1,14 @@
 # AI provider setup status
 
 The legacy Gemini/OpenRouter selected-model pipeline and local Qwen runtime
-have been retired. Shared Groq and Cloudflare Workers AI candidate metadata and
-provider-neutral contracts now exist. Isolated adapters are implemented for
-Groq GPT-OSS 120B/20B and all three Cloudflare candidates, but neither adapter
-is wired into the assessment path. Contextual AI assessment remains disabled,
-and the backend makes no provider requests. IBM Equal Access analysis
-continues independently.
+have been retired. Shared Groq, Cloudflare Workers AI, and BlockRun candidate
+metadata and provider-neutral contracts exist. Isolated adapters are
+implemented for Groq, Cloudflare, and BlockRun, but none is wired into the
+assessment path. Contextual AI assessment remains disabled, and the backend
+makes no provider requests. IBM Equal Access analysis continues independently.
 
-No model is currently eligible for requests. All six candidates remain
-`blocked_unverified` and operator-disabled. The operator reports that Groq's
+No model is currently eligible for requests. The six Groq and Cloudflare
+candidates remain `blocked_unverified` and operator-disabled. The operator reports that Groq's
 Free account allows all three candidates and shows 30 RPM, 1,000 RPD, 8,000 TPM,
 and 200,000 TPD per model. The operator also confirmed no payment method,
 purchased credits, or auto-recharge; Groq account eligibility is recorded as
@@ -47,9 +46,20 @@ Cloudflare adapter treats exhausted free allocation and paid-plan-required
 errors as terminal; it does not switch to paid usage or another provider.
 
 Retired `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, and `RAC_AI_MODEL` settings are
-not used. Backend-only credential names are `GROQ_API_KEY`,
-`CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`; setting them does not
-enable any candidate. The Groq adapter reads `GROQ_API_KEY` only when invoked.
+not used. The three BlockRun catalog IDs are `nvidia/nemotron-3.5-bolt`,
+`nvidia/nemotron-3-ultra-550b`, and `nvidia/nemotron-3-super-120b`. The operator
+reports verified exact routing, connectivity, response generation, and strict
+JSON Schema responses. Their token prices are listed as free, but BlockRun
+documents a possible per-request settlement fee and account-specific limits
+are unknown. They remain `blocked_unverified` and operator-disabled until the
+key's billing mode and limits are confirmed. The BlockRun adapter checks the
+provider response's resolved model ID; a model ID in generated JSON is not
+routing evidence.
+
+Backend-only credential names are `GROQ_API_KEY`,
+`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and `BLOCKRUN_API_KEY`;
+setting them does not enable any candidate. Adapters read credentials only
+when invoked.
 No credentials are needed or consumed in this phase.
 
 Exact model evidence and unknowns are listed in

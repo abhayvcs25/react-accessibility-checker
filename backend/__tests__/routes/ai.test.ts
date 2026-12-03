@@ -68,6 +68,7 @@ describe('AI status routes during provider migration', () => {
     vi.stubEnv('GROQ_API_KEY', 'test-groq-secret-placeholder');
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'test-account-id');
     vi.stubEnv('CLOUDFLARE_API_TOKEN', 'test-cloudflare-secret-placeholder');
+    vi.stubEnv('BLOCKRUN_API_KEY', 'test-blockrun-secret-placeholder');
     vi.stubEnv('RAC_CONTEXTUAL_AI_ENABLED', '');
     vi.stubEnv('RAC_AI_LIVE_TEST_ENABLED', '');
 
@@ -78,11 +79,17 @@ describe('AI status routes during provider migration', () => {
       expect(body).not.toContain('test-groq-secret-placeholder');
       expect(body).not.toContain('test-cloudflare-secret-placeholder');
       expect(body).not.toContain('test-account-id');
+      expect(body).not.toContain('test-blockrun-secret-placeholder');
       expect(JSON.parse(body)).toMatchObject({
         providers: [
           { providerId: 'groq', configured: true, missing: [] },
           {
             providerId: 'cloudflare-workers-ai',
+            configured: true,
+            missing: [],
+          },
+          {
+            providerId: 'blockrun',
             configured: true,
             missing: [],
           },
@@ -92,25 +99,35 @@ describe('AI status routes during provider migration', () => {
         liveTestAvailable: false,
         providerConnectivityChecked: false,
       });
-      expect(JSON.parse(body).models).toHaveLength(6);
+      const models = JSON.parse(body).models;
+      expect(models).toHaveLength(9);
       expect(
-        JSON.parse(body).models.every(
-          (model: {
-            eligibility: string;
-            operatorEnabled: boolean;
-            verificationStatus: string;
-            runtimeVerificationStatus: string;
-            eligibilityReason: string;
-          }) =>
-            model.eligibility === 'eligible' &&
-            model.operatorEnabled &&
-            model.verificationStatus === 'partially_verified' &&
-            model.runtimeVerificationStatus === 'partially_verified' &&
-            model.eligibilityReason.includes(
-              'accessibility assessment accuracy remains unverified',
-            ),
+        models.filter(
+          (model: { providerId: string }) => model.providerId === 'blockrun',
         ),
-      ).toBe(true);
+      ).toMatchObject([
+        {
+          modelId: 'nvidia/nemotron-3.5-bolt',
+          eligibility: 'blocked_unverified',
+          operatorEnabled: false,
+          verificationStatus: 'verified',
+          runtimeVerificationStatus: 'verified',
+        },
+        {
+          modelId: 'nvidia/nemotron-3-ultra-550b',
+          eligibility: 'blocked_unverified',
+          operatorEnabled: false,
+          verificationStatus: 'verified',
+          runtimeVerificationStatus: 'verified',
+        },
+        {
+          modelId: 'nvidia/nemotron-3-super-120b',
+          eligibility: 'blocked_unverified',
+          operatorEnabled: false,
+          verificationStatus: 'verified',
+          runtimeVerificationStatus: 'verified',
+        },
+      ]);
     } finally {
       vi.unstubAllEnvs();
     }

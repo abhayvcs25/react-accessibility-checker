@@ -1,6 +1,9 @@
 import '../env.js';
 
-export type AiProviderId = 'groq' | 'cloudflare-workers-ai';
+export type AiProviderId =
+  | 'groq'
+  | 'cloudflare-workers-ai'
+  | 'blockrun';
 
 export const AI_PROVIDERS = {
   groq: {
@@ -64,6 +67,32 @@ export const AI_PROVIDERS = {
       verificationDate: '2026-11-10',
     },
   },
+  blockrun: {
+    id: 'blockrun',
+    credentialEnv: ['BLOCKRUN_API_KEY'],
+    endpoint: 'https://api.blockrun.ai/v1/chat/completions',
+    endpointKind: 'openai-compatible',
+    publishedLimits: {
+      requestsPerMinute: null,
+      requestsPerDay: null,
+      tokensPerMinute: null,
+      tokensPerDay: null,
+      scope: 'account-specific-limits-unverified',
+    },
+    accountVerification: {
+      status: 'verified',
+      source: 'operator_reported_runtime_test_and_provider_catalog',
+      plan: 'catalog_free_models',
+      allowedModelIds: [
+        'nvidia/nemotron-3.5-bolt',
+        'nvidia/nemotron-3-ultra-550b',
+        'nvidia/nemotron-3-super-120b',
+      ],
+      verificationDate: '2026-12-03',
+      billingNote:
+        'Model token pricing is listed as free; account-specific request fees and limits are not configured here.',
+    },
+  },
 } as const;
 
 export type CandidateModelId =
@@ -72,7 +101,10 @@ export type CandidateModelId =
   | 'qwen/qwen3.8-27b'
   | '@cf/zai-org/glm-4.7-flash'
   | '@cf/google/gemma-4-26b-a4b-it'
-  | '@cf/ibm-granite/granite-4.0-h-micro';
+  | '@cf/ibm-granite/granite-4.0-h-micro'
+  | 'nvidia/nemotron-3.5-bolt'
+  | 'nvidia/nemotron-3-ultra-550b'
+  | 'nvidia/nemotron-3-super-120b';
 
 const eligibleModelIdBrand: unique symbol = Symbol('eligible-model-id');
 export type EligibleModelId = CandidateModelId & {
@@ -248,8 +280,8 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'partially_verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'eligible',
-    operatorEnabled: true,
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 65_536,
@@ -275,8 +307,8 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'partially_verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'eligible',
-    operatorEnabled: true,
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 65_536,
@@ -302,8 +334,8 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'partially_verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'eligible',
-    operatorEnabled: true,
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 16_384,
@@ -329,8 +361,8 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'partially_verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'eligible',
-    operatorEnabled: true,
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 4_096,
@@ -361,8 +393,8 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'partially_verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'eligible',
-    operatorEnabled: true,
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
     contextTokens: 256_000,
     maxInputTokens: null,
     maxOutputTokens: 8_192,
@@ -393,8 +425,8 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'partially_verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'eligible',
-    operatorEnabled: true,
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
     contextTokens: 131_000,
     maxInputTokens: null,
     maxOutputTokens: 8_192,
@@ -418,6 +450,117 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     structuredOutput: 'strict_json_schema',
     eligibilityReason:
       'Operator-approved for live assessment evaluation based on reported Workers Free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified.',
+    accountLimits: blockedCloudflareLimits,
+  },
+  'nvidia/nemotron-3.5-bolt': {
+    providerId: 'blockrun',
+    modelId: 'nvidia/nemotron-3.5-bolt',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: 131_072,
+    maxInputTokens: null,
+    maxOutputTokens: 16_384,
+    outputLimitEvidence: 'provider_documented',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: 0,
+      outputUsdPerMillionTokens: 0,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        responseFormat: 'documented',
+      },
+      jsonSchemaParameter: 'documented',
+      strictJsonSchemaParameter: 'documented',
+      strictJsonSchemaModelSupport: 'provisional',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.',
+    accountLimits: blockedCloudflareLimits,
+  },
+  'nvidia/nemotron-3-ultra-550b': {
+    providerId: 'blockrun',
+    modelId: 'nvidia/nemotron-3-ultra-550b',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: 1_000_000,
+    maxInputTokens: null,
+    maxOutputTokens: 16_384,
+    outputLimitEvidence: 'provider_documented',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: 0,
+      outputUsdPerMillionTokens: 0,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        responseFormat: 'documented',
+      },
+      jsonSchemaParameter: 'documented',
+      strictJsonSchemaParameter: 'documented',
+      strictJsonSchemaModelSupport: 'provisional',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.',
+    accountLimits: blockedCloudflareLimits,
+  },
+  'nvidia/nemotron-3-super-120b': {
+    providerId: 'blockrun',
+    modelId: 'nvidia/nemotron-3-super-120b',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: 131_072,
+    maxInputTokens: null,
+    maxOutputTokens: 16_384,
+    outputLimitEvidence: 'provider_documented',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: 0,
+      outputUsdPerMillionTokens: 0,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        responseFormat: 'documented',
+      },
+      jsonSchemaParameter: 'documented',
+      strictJsonSchemaParameter: 'documented',
+      strictJsonSchemaModelSupport: 'provisional',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.',
     accountLimits: blockedCloudflareLimits,
   },
 };
@@ -471,7 +614,7 @@ function isKnownAccountLimit(value: unknown): value is number | null {
   );
 }
 
-function isCandidateModelId(value: string): value is CandidateModelId {
+export function isCandidateModelId(value: string): value is CandidateModelId {
   return Object.hasOwn(MODEL_CANDIDATES, value);
 }
 
@@ -583,7 +726,8 @@ export function isCandidateEligible(
 
   return (
     candidate.providerId === 'groq' ||
-    candidate.providerId === 'cloudflare-workers-ai'
+    candidate.providerId === 'cloudflare-workers-ai' ||
+    candidate.providerId === 'blockrun'
   );
 }
 
@@ -652,6 +796,11 @@ export type ProviderCredentials =
       cloudflareApiToken: string;
     }
   | {
+      status: 'configured';
+      providerId: 'blockrun';
+      blockrunApiKey: string;
+    }
+  | {
       status: 'missing_credentials';
       providerId: AiProviderId;
       missing: readonly string[];
@@ -672,24 +821,34 @@ export function getProviderCredentials(
         };
   }
 
-  const cloudflareAccountId = environment.CLOUDFLARE_ACCOUNT_ID?.trim();
-  const cloudflareApiToken = environment.CLOUDFLARE_API_TOKEN?.trim();
-  if (!cloudflareAccountId || !cloudflareApiToken) {
+  if (providerId === 'cloudflare-workers-ai') {
+    const cloudflareAccountId = environment.CLOUDFLARE_ACCOUNT_ID?.trim();
+    const cloudflareApiToken = environment.CLOUDFLARE_API_TOKEN?.trim();
+    if (!cloudflareAccountId || !cloudflareApiToken) {
+      return {
+        status: 'missing_credentials',
+        providerId,
+        missing: [
+          ...(cloudflareAccountId ? [] : ['CLOUDFLARE_ACCOUNT_ID']),
+          ...(cloudflareApiToken ? [] : ['CLOUDFLARE_API_TOKEN']),
+        ],
+      };
+    }
     return {
-      status: 'missing_credentials',
+      status: 'configured',
       providerId,
-      missing: [
-        ...(cloudflareAccountId ? [] : ['CLOUDFLARE_ACCOUNT_ID']),
-        ...(cloudflareApiToken ? [] : ['CLOUDFLARE_API_TOKEN']),
-      ],
+      cloudflareAccountId,
+      cloudflareApiToken,
     };
   }
-  return {
-    status: 'configured',
-    providerId,
-    cloudflareAccountId,
-    cloudflareApiToken,
-  };
+  const blockrunApiKey = environment.BLOCKRUN_API_KEY?.trim();
+  return blockrunApiKey
+    ? { status: 'configured', providerId, blockrunApiKey }
+    : {
+        status: 'missing_credentials',
+        providerId,
+        missing: ['BLOCKRUN_API_KEY'],
+      };
 }
 
 export interface ProviderCredentialReadiness {
@@ -711,14 +870,22 @@ export function getProviderCredentialReadiness(
     };
   }
 
-  const missing = [
-    ...(environment.CLOUDFLARE_ACCOUNT_ID?.trim() ? [] : ['CLOUDFLARE_ACCOUNT_ID']),
-    ...(environment.CLOUDFLARE_API_TOKEN?.trim() ? [] : ['CLOUDFLARE_API_TOKEN']),
-  ];
+  if (providerId === 'cloudflare-workers-ai') {
+    const missing = [
+      ...(environment.CLOUDFLARE_ACCOUNT_ID?.trim() ? [] : ['CLOUDFLARE_ACCOUNT_ID']),
+      ...(environment.CLOUDFLARE_API_TOKEN?.trim() ? [] : ['CLOUDFLARE_API_TOKEN']),
+    ];
+    return {
+      providerId,
+      configured: missing.length === 0,
+      missing,
+    };
+  }
+  const configured = Boolean(environment.BLOCKRUN_API_KEY?.trim());
   return {
     providerId,
-    configured: missing.length === 0,
-    missing,
+    configured,
+    missing: configured ? [] : ['BLOCKRUN_API_KEY'],
   };
 }
 

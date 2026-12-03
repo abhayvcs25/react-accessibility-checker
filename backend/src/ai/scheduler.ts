@@ -635,7 +635,11 @@ export class BoundedAssessmentScheduler {
       budgetControllers.set(options.ledger, budget);
       this.budget = budget;
     }
-    for (const providerId of ['groq', 'cloudflare-workers-ai'] as const) {
+    for (const providerId of [
+      'groq',
+      'cloudflare-workers-ai',
+      'blockrun',
+    ] as const) {
       const adapter = options.adapters[providerId];
       if (adapter && adapter.providerId !== providerId) {
         throw new TypeError(`The ${providerId} adapter is registered under the wrong provider.`);

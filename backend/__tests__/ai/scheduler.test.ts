@@ -187,10 +187,12 @@ afterEach(() => {
 });
 
 describe('bounded AI assessment scheduler', () => {
-  it('dispatches every operator-enabled evaluation model and reports partial verification', async () => {
+  it('dispatches eligible evaluation models and blocks models with unverified billing', async () => {
     for (const candidate of Object.values(MODEL_CANDIDATES)) {
-      candidate.eligibility = 'eligible';
-      candidate.operatorEnabled = true;
+      if (candidate.providerId !== 'blockrun') {
+        candidate.eligibility = 'eligible';
+        candidate.operatorEnabled = true;
+      }
     }
     const groq = adapter('groq');
     const cloudflare = adapter('cloudflare-workers-ai');
@@ -203,7 +205,7 @@ describe('bounded AI assessment scheduler', () => {
       assessments: [makeAssessment('evaluation-component')],
     }]);
 
-    expect(result.blockedModels).toHaveLength(0);
+    expect(result.blockedModels).toHaveLength(3);
     expect(result.jobs).toHaveLength(6);
     expect(result.batches[0]?.plannedJobCount).toBe(6);
     expect(groq.complete).toHaveBeenCalledTimes(3);

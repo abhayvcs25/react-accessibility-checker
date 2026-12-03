@@ -5,6 +5,7 @@ import {
   getAssessmentMode,
 } from './assessmentMode.js';
 import { runIbmArtifactWorker, runStubWorker } from './queueRuntime.js';
+import { parseWorkerModelCapabilities } from '../ai/providerRegistry.js';
 
 const kind = (process.env.WORKER_KIND ?? '').trim();
 if (kind !== 'ibm' && kind !== 'ai') {
@@ -33,6 +34,11 @@ if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 10) {
   throw new Error('Worker concurrency must be an integer from 1 through 10.');
 }
 
+const aiModelCapabilities =
+  kind === 'ai'
+    ? parseWorkerModelCapabilities(process.env.AI_WORKER_MODEL_IDS)
+    : [];
+
 const worker = kind === 'ibm'
   ? await runIbmArtifactWorker({
       redisUrl,
@@ -41,6 +47,7 @@ const worker = kind === 'ibm'
       internalToken,
       workerInstanceId,
       concurrency,
+      aiModelCapabilities,
     })
   : await runStubWorker({
       redisUrl,

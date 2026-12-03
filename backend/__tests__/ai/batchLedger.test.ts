@@ -146,7 +146,7 @@ describe('persistent AI batch ledger', () => {
       .map((row) => String((row as { name: string }).name));
     database.close();
 
-    expect(version).toBe(3);
+    expect(version).toBe(4);
     expect(tables).toEqual(expect.arrayContaining([
       'distributed_analyses',
       'analysis_artifacts',
@@ -159,6 +159,59 @@ describe('persistent AI batch ledger', () => {
       'model_registry',
       'worker_events',
     ]));
+  });
+
+  it('migrates schema v3 jobs without losing child rows and accepts BlockRun jobs', () => {
+    const batch = createBatch({ plannedJobCount: 1 });
+    const originalJob = ledger.createJob(jobInput(batch.batchId)).job;
+    ledger.close();
+
+    const legacyDatabase = new DatabaseSync(ledgerPath);
+    legacyDatabase.exec('PRAGMA foreign_keys = OFF;');
+    const currentJobsSql = (
+      legacyDatabase
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs';")
+        .get() as { sql: string }
+    ).sql;
+    const version3JobsSql = currentJobsSql
+      .replace('CREATE TABLE jobs', 'CREATE TABLE jobs_v3')
+      .replace(
+        'provider_id TEXT NOT NULL CHECK (length(provider_id) > 0)',
+        "provider_id TEXT NOT NULL CHECK (provider_id IN ('groq', 'cloudflare-workers-ai'))",
+      );
+    expect(version3JobsSql).not.toBe(currentJobsSql);
+    legacyDatabase.exec(version3JobsSql);
+    legacyDatabase.exec(`
+      INSERT INTO jobs_v3 SELECT * FROM jobs;
+      DROP TABLE jobs;
+      ALTER TABLE jobs_v3 RENAME TO jobs;
+      CREATE INDEX idx_jobs_batch_status ON jobs(batch_id, status);
+      CREATE INDEX idx_jobs_provider_model ON jobs(provider_id, model_id, created_at);
+      PRAGMA user_version = 3;
+      PRAGMA foreign_keys = ON;
+    `);
+    expect(legacyDatabase.prepare('PRAGMA foreign_key_check;').all()).toEqual([]);
+    legacyDatabase.close();
+
+    ledger = new BatchLedger({ filePath: ledgerPath });
+    expect(ledger.getJob(originalJob.jobId)).toMatchObject({
+      jobId: originalJob.jobId,
+      providerId: 'groq',
+    });
+    const blockRunBatch = createBatch({
+      contentHash: hash('blockrun-migration-content'),
+      plannedJobCount: 1,
+    });
+    const blockRunJob = ledger.createJob(
+      jobInput(blockRunBatch.batchId, {
+        providerId: 'blockrun',
+        modelId: 'nvidia/nemotron-3.5-bolt',
+      }),
+    );
+    expect(blockRunJob.job).toMatchObject({
+      providerId: 'blockrun',
+      modelId: 'nvidia/nemotron-3.5-bolt',
+    });
   });
 
   it('persists an idempotent distributed target and complete per-rule results', () => {

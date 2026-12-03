@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-24",
+  "updated": "2026-12-03",
   "providers": {
     "groq": {
       "id": "groq",
@@ -60,6 +60,31 @@
         "freeNeuronsConsumedAtVerification": 0,
         "verificationDate": "2026-11-10"
       }
+    },
+    "blockrun": {
+      "id": "blockrun",
+      "credentialEnv": ["BLOCKRUN_API_KEY"],
+      "endpoint": "https://api.blockrun.ai/v1/chat/completions",
+      "endpointKind": "openai-compatible",
+      "publishedLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null,
+        "scope": "account-specific-limits-unverified"
+      },
+      "accountVerification": {
+        "status": "verified",
+        "source": "operator_reported_runtime_test_and_provider_catalog",
+        "plan": "catalog_free_models",
+        "allowedModelIds": [
+          "nvidia/nemotron-3.5-bolt",
+          "nvidia/nemotron-3-ultra-550b",
+          "nvidia/nemotron-3-super-120b"
+        ],
+        "verificationDate": "2026-12-03",
+        "billingNote": "Model token pricing is listed as free; account-specific request fees and limits are not configured here."
+      }
     }
   },
   "models": {
@@ -71,8 +96,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131072,
       "maxInputTokens": null,
       "maxOutputTokens": 65536,
@@ -119,8 +144,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131072,
       "maxInputTokens": null,
       "maxOutputTokens": 65536,
@@ -167,8 +192,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131072,
       "maxInputTokens": null,
       "maxOutputTokens": 16384,
@@ -215,8 +240,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131072,
       "maxInputTokens": null,
       "maxOutputTokens": 4096,
@@ -263,8 +288,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131000,
       "maxInputTokens": null,
       "maxOutputTokens": 8192,
@@ -311,8 +336,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 256000,
       "maxInputTokens": null,
       "maxOutputTokens": 8192,
@@ -344,6 +369,150 @@
       "requiredStructuredOutput": "strict_json_schema",
       "structuredOutput": "strict_json_schema",
       "eligibilityReason": "Operator-approved for live assessment evaluation based on reported Workers Free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3.5-bolt": {
+      "providerId": "blockrun",
+      "modelId": "nvidia/nemotron-3.5-bolt",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 131072,
+      "maxInputTokens": null,
+      "maxOutputTokens": 16384,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3-ultra-550b": {
+      "providerId": "blockrun",
+      "modelId": "nvidia/nemotron-3-ultra-550b",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 1000000,
+      "maxInputTokens": null,
+      "maxOutputTokens": 16384,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3-super-120b": {
+      "providerId": "blockrun",
+      "modelId": "nvidia/nemotron-3-super-120b",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 131072,
+      "maxInputTokens": null,
+      "maxOutputTokens": 16384,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.",
       "accountLimits": {
         "requestsPerMinute": null,
         "requestsPerDay": null,

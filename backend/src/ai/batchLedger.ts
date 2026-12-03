@@ -15,7 +15,7 @@ import {
 
 export type { JsonValue } from './assessmentValidation.js';
 
-const LEDGER_SCHEMA_VERSION = 3;
+const LEDGER_SCHEMA_VERSION = 4;
 const DEFAULT_RETENTION_DAYS = 7;
 const DEFAULT_ATTEMPT_LEASE_MS = 120_000;
 const MAX_NORMALIZED_RESULT_BYTES = 1_000_000;
@@ -783,9 +783,68 @@ export class BatchLedger {
         CREATE INDEX IF NOT EXISTS idx_ai_jobs_status ON ai_target_jobs(status, lease_expires_at);
         CREATE INDEX IF NOT EXISTS idx_rule_results_job ON target_rule_results(ai_job_id, rule_id);
         CREATE INDEX IF NOT EXISTS idx_worker_events_job ON worker_events(job_id, created_at);
-        PRAGMA user_version = 3;
+        PRAGMA user_version = 4;
       `);
     });
+  }
+
+  private migrateVersion3To4(): void {
+    this.database.exec('PRAGMA foreign_keys = OFF;');
+    const foreignKeysDisabled = this.database
+      .prepare('PRAGMA foreign_keys;')
+      .get() as DatabaseRow;
+    if (toNumber(foreignKeysDisabled.foreign_keys) !== 0) {
+      throw new Error('Could not disable foreign-key checks for the AI ledger migration.');
+    }
+
+    try {
+      this.transaction(() => {
+        this.database.exec(`
+          CREATE TABLE jobs_v4 (
+            job_id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL REFERENCES batches(batch_id) ON DELETE CASCADE,
+            snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id) ON DELETE CASCADE,
+            idempotency_key TEXT NOT NULL UNIQUE,
+            provider_id TEXT NOT NULL CHECK (length(provider_id) > 0),
+            model_id TEXT NOT NULL,
+            component_id TEXT NOT NULL,
+            context_hash TEXT NOT NULL,
+            request_payload_hash TEXT NOT NULL,
+            prompt_version TEXT NOT NULL,
+            schema_version TEXT NOT NULL,
+            model_config_hash TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('queued', 'in_progress', 'succeeded', 'invalid_response', 'retryable_failed', 'permanent_failed', 'blocked', 'unknown_outcome')),
+            created_at INTEGER NOT NULL,
+            started_at INTEGER,
+            completed_at INTEGER,
+            result_id TEXT,
+            validation_status TEXT NOT NULL CHECK (validation_status IN ('valid', 'invalid', 'not_run')),
+            input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
+            output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
+            estimated_input_tokens INTEGER CHECK (estimated_input_tokens IS NULL OR estimated_input_tokens >= 0),
+            estimated_output_tokens INTEGER CHECK (estimated_output_tokens IS NULL OR estimated_output_tokens >= 0),
+            error_class TEXT,
+            retry_after_ms INTEGER CHECK (retry_after_ms IS NULL OR retry_after_ms >= 0)
+          ) STRICT;
+
+          INSERT INTO jobs_v4 SELECT * FROM jobs;
+          DROP TABLE jobs;
+          ALTER TABLE jobs_v4 RENAME TO jobs;
+          CREATE INDEX idx_jobs_batch_status ON jobs(batch_id, status);
+          CREATE INDEX idx_jobs_provider_model ON jobs(provider_id, model_id, created_at);
+          PRAGMA user_version = 4;
+        `);
+      });
+    } finally {
+      this.database.exec('PRAGMA foreign_keys = ON;');
+    }
+
+    const foreignKeyViolations = this.database
+      .prepare('PRAGMA foreign_key_check;')
+      .all();
+    if (foreignKeyViolations.length > 0) {
+      throw new Error('The AI ledger migration left invalid foreign-key references.');
+    }
   }
 
   private initializeSchema(existingFile: boolean): void {
@@ -794,6 +853,10 @@ export class BatchLedger {
       .get() as DatabaseRow;
     const version = toNumber(versionRow.user_version);
     if (version === LEDGER_SCHEMA_VERSION) {
+      return;
+    }
+    if (version === 3) {
+      this.migrateVersion3To4();
       return;
     }
     if (version === 1) {
@@ -828,10 +891,12 @@ export class BatchLedger {
         this.database.exec(`PRAGMA user_version = 2;`);
       });
       this.initializePhase2Schema();
+      this.migrateVersion3To4();
       return;
     }
     if (version === 2) {
       this.initializePhase2Schema();
+      this.migrateVersion3To4();
       return;
     }
     if (version !== 0) {
@@ -890,7 +955,7 @@ export class BatchLedger {
           batch_id TEXT NOT NULL REFERENCES batches(batch_id) ON DELETE CASCADE,
           snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id) ON DELETE CASCADE,
           idempotency_key TEXT NOT NULL UNIQUE,
-          provider_id TEXT NOT NULL CHECK (provider_id IN ('groq', 'cloudflare-workers-ai')),
+          provider_id TEXT NOT NULL CHECK (length(provider_id) > 0),
           model_id TEXT NOT NULL,
           component_id TEXT NOT NULL,
           context_hash TEXT NOT NULL,

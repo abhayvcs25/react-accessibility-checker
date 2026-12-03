@@ -25,6 +25,11 @@ const expectedCloudflareModels: CandidateModelId[] = [
   '@cf/google/gemma-4-26b-a4b-it',
   '@cf/ibm-granite/granite-4.0-h-micro',
 ];
+const expectedBlockRunModels: CandidateModelId[] = [
+  'nvidia/nemotron-3.5-bolt',
+  'nvidia/nemotron-3-ultra-550b',
+  'nvidia/nemotron-3-super-120b',
+];
 
 function makeVerifiedCandidate(
   overrides: Partial<ModelCandidate> = {},
@@ -44,7 +49,11 @@ function makeVerifiedCandidate(
 describe('shared model catalog', () => {
   it('maps all exact candidate IDs to their documented providers', () => {
     expect(Object.keys(MODEL_CANDIDATES).sort()).toEqual(
-      [...expectedGroqModels, ...expectedCloudflareModels].sort(),
+      [
+        ...expectedGroqModels,
+        ...expectedCloudflareModels,
+        ...expectedBlockRunModels,
+      ].sort(),
     );
     for (const modelId of expectedGroqModels) {
       expect(MODEL_CANDIDATES[modelId].providerId).toBe('groq');
@@ -53,6 +62,9 @@ describe('shared model catalog', () => {
       expect(MODEL_CANDIDATES[modelId].providerId).toBe(
         'cloudflare-workers-ai',
       );
+    }
+    for (const modelId of expectedBlockRunModels) {
+      expect(MODEL_CANDIDATES[modelId].providerId).toBe('blockrun');
     }
   });
 
@@ -93,11 +105,36 @@ describe('shared model catalog', () => {
           'scheduler_estimate_and_ledger_reservation_not_integrated',
       },
     });
-    for (const modelId of Object.keys(MODEL_CANDIDATES) as CandidateModelId[]) {
+    for (const modelId of [
+      ...expectedGroqModels,
+      ...expectedCloudflareModels,
+    ]) {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
         verificationStatus: 'partially_verified',
         runtimeVerificationStatus: 'partially_verified',
       });
+    }
+    expect(AI_PROVIDERS.blockrun).toMatchObject({
+      endpoint: 'https://api.blockrun.ai/v1/chat/completions',
+      endpointKind: 'openai-compatible',
+      credentialEnv: ['BLOCKRUN_API_KEY'],
+      accountVerification: {
+        status: 'verified',
+        plan: 'catalog_free_models',
+        allowedModelIds: expectedBlockRunModels,
+      },
+    });
+    for (const modelId of expectedBlockRunModels) {
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
+        verificationStatus: 'verified',
+        runtimeVerificationStatus: 'verified',
+        accountEligibility: 'unknown',
+        eligibility: 'blocked_unverified',
+        operatorEnabled: false,
+        requiredStructuredOutput: 'strict_json_schema',
+        structuredOutput: 'strict_json_schema',
+      });
+      expect(isModelEligible(modelId)).toBe(false);
     }
   });
 
@@ -210,14 +247,17 @@ describe('shared model catalog', () => {
     });
   });
 
-  it('enables all candidates for operator-approved assessment evaluation without marking assessments verified', () => {
-    for (const modelId of Object.keys(MODEL_CANDIDATES) as CandidateModelId[]) {
+  it('keeps all partially verified candidates blocked by default', () => {
+    for (const modelId of [
+      ...expectedGroqModels,
+      ...expectedCloudflareModels,
+    ]) {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        eligibility: 'eligible',
+        eligibility: 'blocked_unverified',
         verificationStatus: 'partially_verified',
         verificationDate: '2026-11-10',
         runtimeVerificationStatus: 'partially_verified',
-        operatorEnabled: true,
+        operatorEnabled: false,
       });
       expect(MODEL_CANDIDATES[modelId].accountVerificationStatus).toBe(
         'verified',
@@ -225,7 +265,17 @@ describe('shared model catalog', () => {
       expect(MODEL_CANDIDATES[modelId].eligibilityReason).toContain(
         'accessibility assessment accuracy remains unverified',
       );
-      expect(isModelEligible(modelId)).toBe(true);
+      expect(isModelEligible(modelId)).toBe(false);
+    }
+    for (const modelId of expectedBlockRunModels) {
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
+        eligibility: 'blocked_unverified',
+        verificationStatus: 'verified',
+        runtimeVerificationStatus: 'verified',
+        accountEligibility: 'unknown',
+        operatorEnabled: false,
+      });
+      expect(isModelEligible(modelId)).toBe(false);
     }
     for (const modelId of expectedGroqModels) {
       expect(MODEL_CANDIDATES[modelId].accountEligibility).toBe(
@@ -253,12 +303,10 @@ describe('shared model catalog', () => {
         expectedLimit,
       );
     }
-    expect(getEligibleModels()).toHaveLength(6);
-    expect(requireEligibleModel('openai/gpt-oss-120b')).toMatchObject({
-      verificationStatus: 'partially_verified',
-      runtimeVerificationStatus: 'partially_verified',
-      eligibility: 'eligible',
-    });
+    expect(getEligibleModels()).toHaveLength(0);
+    expect(() => requireEligibleModel('openai/gpt-oss-120b')).toThrow(
+      'is not eligible',
+    );
   });
 
   it('requires explicit operator enablement for partially verified models', () => {
@@ -472,6 +520,10 @@ describe('server-side provider credentials', () => {
         CLOUDFLARE_ACCOUNT_ID: 'test-account-id',
         CLOUDFLARE_API_TOKEN: 'test-cloudflare-secret-placeholder',
       }),
+      getProviderCredentialReadiness('blockrun', {}),
+      getProviderCredentialReadiness('blockrun', {
+        BLOCKRUN_API_KEY: 'test-blockrun-secret-placeholder',
+      }),
     ];
 
     expect(readiness).toEqual([
@@ -492,6 +544,16 @@ describe('server-side provider credentials', () => {
       },
       {
         providerId: 'cloudflare-workers-ai',
+        configured: true,
+        missing: [],
+      },
+      {
+        providerId: 'blockrun',
+        configured: false,
+        missing: ['BLOCKRUN_API_KEY'],
+      },
+      {
+        providerId: 'blockrun',
         configured: true,
         missing: [],
       },
@@ -523,13 +585,13 @@ describe('server-side provider credentials', () => {
   });
 
   it('keeps catalog eligibility independent from credential presence', () => {
-    expect(getEligibleModels()).toHaveLength(6);
+    expect(getEligibleModels()).toHaveLength(0);
     expect(
       getProviderCredentialReadiness('groq', {
         GROQ_API_KEY: 'test-groq-secret-placeholder',
       }).configured,
     ).toBe(true);
-    expect(getEligibleModels()).toHaveLength(6);
+    expect(getEligibleModels()).toHaveLength(0);
   });
 
   it('reports missing Groq credentials without returning a secret value', () => {
@@ -549,6 +611,23 @@ describe('server-side provider credentials', () => {
       status: 'missing_credentials',
       providerId: 'cloudflare-workers-ai',
       missing: ['CLOUDFLARE_API_TOKEN'],
+    });
+  });
+
+  it('requires and trims the BlockRun API key', () => {
+    expect(getProviderCredentials('blockrun', {})).toEqual({
+      status: 'missing_credentials',
+      providerId: 'blockrun',
+      missing: ['BLOCKRUN_API_KEY'],
+    });
+    expect(
+      getProviderCredentials('blockrun', {
+        BLOCKRUN_API_KEY: ' key-placeholder ',
+      }),
+    ).toEqual({
+      status: 'configured',
+      providerId: 'blockrun',
+      blockrunApiKey: 'key-placeholder',
     });
   });
 

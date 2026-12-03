@@ -117,6 +117,7 @@ export interface WorkerRuntimeOptions {
   internalToken: string;
   workerInstanceId: string;
   concurrency?: number;
+  aiModelCapabilities?: readonly string[];
 }
 
 export async function runStubWorker(options: WorkerRuntimeOptions): Promise<Worker> {
