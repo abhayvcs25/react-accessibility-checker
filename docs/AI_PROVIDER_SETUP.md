@@ -1,11 +1,11 @@
 # AI provider setup status
 
 The legacy Gemini/OpenRouter selected-model pipeline and local Qwen runtime
-have been retired. Shared Groq, Cloudflare Workers AI, and BlockRun candidate
-metadata and provider-neutral contracts exist. Isolated adapters are
-implemented for Groq, Cloudflare, and BlockRun, but none is wired into the
-assessment path. Contextual AI assessment remains disabled, and the backend
-makes no provider requests. IBM Equal Access analysis continues independently.
+have been retired. Shared Groq, Cloudflare Workers AI, BlockRun, NVIDIA NIM,
+and Cohere candidate metadata and provider-neutral contracts exist. Isolated
+adapters are implemented for all five providers. Contextual AI assessment
+remains disabled, and the backend makes no provider requests. IBM Equal Access
+analysis continues independently.
 
 No model is currently eligible for requests. The six Groq and Cloudflare
 candidates remain `blocked_unverified` and operator-disabled. The operator reports that Groq's
@@ -56,8 +56,33 @@ key's billing mode and limits are confirmed. The BlockRun adapter checks the
 provider response's resolved model ID; a model ID in generated JSON is not
 routing evidence.
 
+NVIDIA NIM entries are `nvidia/nemotron-3.5-lightning-30b-a3b`,
+`nvidia/nemotron-3.5-bolt-e4b`, and
+`nvidia/nemotron-3.5-super-vl-120b-a12b`. The public NIM model listing
+confirms these IDs, while account quotas and model context/output limits remain
+unverified. The operator reports that the Super-VL call returned
+`private/nvidia/nemotron-3.5-super-120b-a12b` in provider response metadata.
+The adapter rejects a response unless its resolved model exactly matches the
+assignment; that candidate is therefore partially verified and blocked.
+The [NVIDIA NIM model listing](https://integrate.api.nvidia.com/v1/models)
+confirms the three requested public model IDs.
+
+Cohere entries are `command-a-plus-05-2026`, `command-a-03-2025`, and
+`command-r-plus-08-2024`. Cohere documents JSON Schema responses for these
+models. Trial keys are free and rate-limited (20 requests/minute per model
+and 1,000 calls/month); production keys are billed. The key type and account
+eligibility for this deployment are not verified, so Cohere scheduling remains
+disabled. See Cohere's [structured output](https://docs.cohere.com/v2/docs/structured-outputs),
+[rate limit](https://docs.cohere.com/docs/rate-limits), and
+[pricing](https://docs.cohere.com/v2/docs/how-does-cohere-pricing-work)
+documentation.
+Cohere's documented v2 response does not include a resolved model field; the
+adapter uses the assigned request model and rejects a mismatch if the provider
+returns such a field.
+
 Backend-only credential names are `GROQ_API_KEY`,
-`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and `BLOCKRUN_API_KEY`;
+`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `BLOCKRUN_API_KEY`,
+`NVIDIA_API_KEY`, and `COHERE_API_KEY`;
 setting them does not enable any candidate. Adapters read credentials only
 when invoked.
 No credentials are needed or consumed in this phase.
@@ -93,7 +118,7 @@ connected to an API route or the IBM assessment flow. It requires prebuilt,
 context-bounded requests and reserves configured rate/token budgets before
 dispatch. Cloudflare Neuron reservations use the shared 10,000-Neuron daily
 limit and recent SQLite attempt usage; they do not include provider usage from
-outside this application. All six models remain blocked and
+outside this application. All fifteen configured models remain blocked and
 operator-disabled, so the scheduler currently reports blocked models and makes
 no provider calls. No API credentials, live requests, or runtime checks are
 required for its tests.

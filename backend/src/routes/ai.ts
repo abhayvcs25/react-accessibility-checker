@@ -13,6 +13,8 @@ router.get('/api/ai/readiness', (_req, res) => {
     'groq',
     'cloudflare-workers-ai',
     'blockrun',
+    'nvidia-nim',
+    'cohere',
   ] as const).map(
     (providerId) => getProviderCredentialReadiness(providerId),
   );

@@ -639,6 +639,8 @@ export class BoundedAssessmentScheduler {
       'groq',
       'cloudflare-workers-ai',
       'blockrun',
+      'nvidia-nim',
+      'cohere',
     ] as const) {
       const adapter = options.adapters[providerId];
       if (adapter && adapter.providerId !== providerId) {

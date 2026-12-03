@@ -50,6 +50,21 @@ describe('provider registry', () => {
     });
   });
 
+  it('registers NVIDIA NIM and Cohere without enabling unverified account configurations', () => {
+    const registry = createProviderRegistry({
+      NVIDIA_API_KEY: 'test-nvidia-secret-placeholder',
+      COHERE_API_KEY: 'test-cohere-secret-placeholder',
+    });
+    expect(registry.getAdapter('nvidia-nim')?.providerId).toBe('nvidia-nim');
+    expect(registry.getAdapter('cohere')?.providerId).toBe('cohere');
+    expect(
+      registry.getModelStatus('nvidia/nemotron-3.5-lightning-30b-a3b'),
+    ).toMatchObject({ status: 'disabled' });
+    expect(
+      registry.getModelStatus('command-a-plus-05-2026'),
+    ).toMatchObject({ status: 'disabled' });
+  });
+
   it('does not return ready when a verified model lacks credentials', () => {
     enableModel('openai/gpt-oss-20b');
     expect(

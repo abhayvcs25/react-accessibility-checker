@@ -10,6 +10,8 @@ import type { ProviderAdapter } from './contracts.js';
 import { createGroqProviderAdapter } from './groqProviderClient.js';
 import { createCloudflareProviderAdapter } from './cloudflareProviderClient.js';
 import { createBlockRunProviderAdapter } from './blockrunProviderClient.js';
+import { createNvidiaNimProviderAdapter } from './nvidiaNimProviderClient.js';
+import { createCohereProviderAdapter } from './cohereProviderClient.js';
 
 export type ModelRuntimeStatus =
   | {
@@ -25,7 +27,12 @@ export type ModelRuntimeStatus =
 
 export interface ProviderRegistry {
   getAdapter(
-    providerId: 'groq' | 'cloudflare-workers-ai' | 'blockrun',
+    providerId:
+      | 'groq'
+      | 'cloudflare-workers-ai'
+      | 'blockrun'
+      | 'nvidia-nim'
+      | 'cohere',
   ): ProviderAdapter | null;
   getModelStatus(modelId: CandidateModelId): ModelRuntimeStatus;
   assertWorkerAssignment(
@@ -63,7 +70,14 @@ export function createProviderRegistry(
   fetcher: typeof fetch = globalThis.fetch,
 ): ProviderRegistry {
   const adapters: Partial<
-    Record<'groq' | 'cloudflare-workers-ai' | 'blockrun', ProviderAdapter>
+    Record<
+      | 'groq'
+      | 'cloudflare-workers-ai'
+      | 'blockrun'
+      | 'nvidia-nim'
+      | 'cohere',
+      ProviderAdapter
+    >
   > = {
     groq: createGroqProviderAdapter({ environment, fetcher }),
     'cloudflare-workers-ai': createCloudflareProviderAdapter({
@@ -71,6 +85,8 @@ export function createProviderRegistry(
       fetcher,
     }),
     blockrun: createBlockRunProviderAdapter({ environment, fetcher }),
+    'nvidia-nim': createNvidiaNimProviderAdapter({ environment, fetcher }),
+    cohere: createCohereProviderAdapter({ environment, fetcher }),
   };
 
   return {

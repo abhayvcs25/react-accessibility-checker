@@ -30,6 +30,16 @@ const expectedBlockRunModels: CandidateModelId[] = [
   'nvidia/nemotron-3-ultra-550b',
   'nvidia/nemotron-3-super-120b',
 ];
+const expectedNvidiaNimModels: CandidateModelId[] = [
+  'nvidia/nemotron-3.5-lightning-30b-a3b',
+  'nvidia/nemotron-3.5-bolt-e4b',
+  'nvidia/nemotron-3.5-super-vl-120b-a12b',
+];
+const expectedCohereModels: CandidateModelId[] = [
+  'command-a-plus-05-2026',
+  'command-a-03-2025',
+  'command-r-plus-08-2024',
+];
 
 function makeVerifiedCandidate(
   overrides: Partial<ModelCandidate> = {},
@@ -53,6 +63,8 @@ describe('shared model catalog', () => {
         ...expectedGroqModels,
         ...expectedCloudflareModels,
         ...expectedBlockRunModels,
+        ...expectedNvidiaNimModels,
+        ...expectedCohereModels,
       ].sort(),
     );
     for (const modelId of expectedGroqModels) {
@@ -65,6 +77,12 @@ describe('shared model catalog', () => {
     }
     for (const modelId of expectedBlockRunModels) {
       expect(MODEL_CANDIDATES[modelId].providerId).toBe('blockrun');
+    }
+    for (const modelId of expectedNvidiaNimModels) {
+      expect(MODEL_CANDIDATES[modelId].providerId).toBe('nvidia-nim');
+    }
+    for (const modelId of expectedCohereModels) {
+      expect(MODEL_CANDIDATES[modelId].providerId).toBe('cohere');
     }
   });
 
@@ -128,6 +146,41 @@ describe('shared model catalog', () => {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
         verificationStatus: 'verified',
         runtimeVerificationStatus: 'verified',
+        accountEligibility: 'unknown',
+        eligibility: 'blocked_unverified',
+        operatorEnabled: false,
+        requiredStructuredOutput: 'strict_json_schema',
+        structuredOutput: 'strict_json_schema',
+      });
+      expect(isModelEligible(modelId)).toBe(false);
+    }
+    expect(AI_PROVIDERS['nvidia-nim']).toMatchObject({
+      endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+      credentialEnv: ['NVIDIA_API_KEY'],
+      accountVerification: {
+        plan: 'free_trial_rate_limited',
+        allowedModelIds: expectedNvidiaNimModels,
+      },
+    });
+    for (const modelId of expectedNvidiaNimModels) {
+      expect(isModelEligible(modelId)).toBe(false);
+    }
+    expect(
+      MODEL_CANDIDATES['nvidia/nemotron-3.5-super-vl-120b-a12b'],
+    ).toMatchObject({
+      runtimeVerificationStatus: 'partially_verified',
+      eligibilityReason: expect.stringContaining('private/nvidia/nemotron-3.5-super-120b-a12b'),
+    });
+    expect(AI_PROVIDERS.cohere).toMatchObject({
+      endpoint: 'https://api.cohere.com/v2/chat',
+      credentialEnv: ['COHERE_API_KEY'],
+      publishedLimits: {
+        requestsPerMinutePerModel: 20,
+        requestsPerMonthForTrialKeys: 1_000,
+      },
+    });
+    for (const modelId of expectedCohereModels) {
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
         accountEligibility: 'unknown',
         eligibility: 'blocked_unverified',
         operatorEnabled: false,
@@ -276,6 +329,20 @@ describe('shared model catalog', () => {
         operatorEnabled: false,
       });
       expect(isModelEligible(modelId)).toBe(false);
+    }
+    for (const modelId of expectedNvidiaNimModels) {
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
+        eligibility: 'blocked_unverified',
+        accountEligibility: 'unknown',
+        operatorEnabled: false,
+      });
+    }
+    for (const modelId of expectedCohereModels) {
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
+        eligibility: 'blocked_unverified',
+        accountEligibility: 'unknown',
+        operatorEnabled: false,
+      });
     }
     for (const modelId of expectedGroqModels) {
       expect(MODEL_CANDIDATES[modelId].accountEligibility).toBe(
@@ -524,6 +591,14 @@ describe('server-side provider credentials', () => {
       getProviderCredentialReadiness('blockrun', {
         BLOCKRUN_API_KEY: 'test-blockrun-secret-placeholder',
       }),
+      getProviderCredentialReadiness('nvidia-nim', {}),
+      getProviderCredentialReadiness('nvidia-nim', {
+        NVIDIA_API_KEY: 'test-nvidia-secret-placeholder',
+      }),
+      getProviderCredentialReadiness('cohere', {}),
+      getProviderCredentialReadiness('cohere', {
+        COHERE_API_KEY: 'test-cohere-secret-placeholder',
+      }),
     ];
 
     expect(readiness).toEqual([
@@ -557,12 +632,35 @@ describe('server-side provider credentials', () => {
         configured: true,
         missing: [],
       },
+      {
+        providerId: 'nvidia-nim',
+        configured: false,
+        missing: ['NVIDIA_API_KEY'],
+      },
+      {
+        providerId: 'nvidia-nim',
+        configured: true,
+        missing: [],
+      },
+      {
+        providerId: 'cohere',
+        configured: false,
+        missing: ['COHERE_API_KEY'],
+      },
+      {
+        providerId: 'cohere',
+        configured: true,
+        missing: [],
+      },
     ]);
     expect(JSON.stringify(readiness)).not.toContain('test-groq-secret-placeholder');
     expect(JSON.stringify(readiness)).not.toContain(
       'test-cloudflare-secret-placeholder',
     );
     expect(JSON.stringify(readiness)).not.toContain('test-account-id');
+    expect(JSON.stringify(readiness)).not.toContain('test-blockrun-secret-placeholder');
+    expect(JSON.stringify(readiness)).not.toContain('test-nvidia-secret-placeholder');
+    expect(JSON.stringify(readiness)).not.toContain('test-cohere-secret-placeholder');
   });
 
   it('keeps server opt-ins default-off and accepts only exact booleans', () => {
@@ -628,6 +726,35 @@ describe('server-side provider credentials', () => {
       status: 'configured',
       providerId: 'blockrun',
       blockrunApiKey: 'key-placeholder',
+    });
+  });
+
+  it('requires and trims the NVIDIA NIM and Cohere API keys', () => {
+    expect(getProviderCredentials('nvidia-nim', {})).toMatchObject({
+      status: 'missing_credentials',
+      missing: ['NVIDIA_API_KEY'],
+    });
+    expect(
+      getProviderCredentials('nvidia-nim', {
+        NVIDIA_API_KEY: ' nvidia-placeholder ',
+      }),
+    ).toMatchObject({
+      status: 'configured',
+      providerId: 'nvidia-nim',
+      nvidiaApiKey: 'nvidia-placeholder',
+    });
+    expect(getProviderCredentials('cohere', {})).toMatchObject({
+      status: 'missing_credentials',
+      missing: ['COHERE_API_KEY'],
+    });
+    expect(
+      getProviderCredentials('cohere', {
+        COHERE_API_KEY: ' cohere-placeholder ',
+      }),
+    ).toMatchObject({
+      status: 'configured',
+      providerId: 'cohere',
+      cohereApiKey: 'cohere-placeholder',
     });
   });
 

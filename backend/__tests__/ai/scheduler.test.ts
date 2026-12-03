@@ -205,7 +205,7 @@ describe('bounded AI assessment scheduler', () => {
       assessments: [makeAssessment('evaluation-component')],
     }]);
 
-    expect(result.blockedModels).toHaveLength(3);
+    expect(result.blockedModels).toHaveLength(9);
     expect(result.jobs).toHaveLength(6);
     expect(result.batches[0]?.plannedJobCount).toBe(6);
     expect(groq.complete).toHaveBeenCalledTimes(3);

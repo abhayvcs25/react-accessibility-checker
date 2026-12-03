@@ -69,6 +69,8 @@ describe('AI status routes during provider migration', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'test-account-id');
     vi.stubEnv('CLOUDFLARE_API_TOKEN', 'test-cloudflare-secret-placeholder');
     vi.stubEnv('BLOCKRUN_API_KEY', 'test-blockrun-secret-placeholder');
+    vi.stubEnv('NVIDIA_API_KEY', 'test-nvidia-secret-placeholder');
+    vi.stubEnv('COHERE_API_KEY', 'test-cohere-secret-placeholder');
     vi.stubEnv('RAC_CONTEXTUAL_AI_ENABLED', '');
     vi.stubEnv('RAC_AI_LIVE_TEST_ENABLED', '');
 
@@ -80,6 +82,8 @@ describe('AI status routes during provider migration', () => {
       expect(body).not.toContain('test-cloudflare-secret-placeholder');
       expect(body).not.toContain('test-account-id');
       expect(body).not.toContain('test-blockrun-secret-placeholder');
+      expect(body).not.toContain('test-nvidia-secret-placeholder');
+      expect(body).not.toContain('test-cohere-secret-placeholder');
       expect(JSON.parse(body)).toMatchObject({
         providers: [
           { providerId: 'groq', configured: true, missing: [] },
@@ -93,6 +97,16 @@ describe('AI status routes during provider migration', () => {
             configured: true,
             missing: [],
           },
+          {
+            providerId: 'nvidia-nim',
+            configured: true,
+            missing: [],
+          },
+          {
+            providerId: 'cohere',
+            configured: true,
+            missing: [],
+          },
         ],
         contextualAiOptIn: 'disabled',
         liveTestOptIn: 'disabled',
@@ -100,7 +114,7 @@ describe('AI status routes during provider migration', () => {
         providerConnectivityChecked: false,
       });
       const models = JSON.parse(body).models;
-      expect(models).toHaveLength(9);
+      expect(models).toHaveLength(15);
       expect(
         models.filter(
           (model: { providerId: string }) => model.providerId === 'blockrun',
@@ -128,6 +142,16 @@ describe('AI status routes during provider migration', () => {
           runtimeVerificationStatus: 'verified',
         },
       ]);
+      expect(
+        models.filter(
+          (model: { providerId: string }) => model.providerId === 'nvidia-nim',
+        ),
+      ).toHaveLength(3);
+      expect(
+        models.filter(
+          (model: { providerId: string }) => model.providerId === 'cohere',
+        ),
+      ).toHaveLength(3);
     } finally {
       vi.unstubAllEnvs();
     }

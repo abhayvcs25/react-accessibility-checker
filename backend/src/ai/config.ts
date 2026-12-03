@@ -3,7 +3,9 @@ import '../env.js';
 export type AiProviderId =
   | 'groq'
   | 'cloudflare-workers-ai'
-  | 'blockrun';
+  | 'blockrun'
+  | 'nvidia-nim'
+  | 'cohere';
 
 export const AI_PROVIDERS = {
   groq: {
@@ -93,6 +95,58 @@ export const AI_PROVIDERS = {
         'Model token pricing is listed as free; account-specific request fees and limits are not configured here.',
     },
   },
+  'nvidia-nim': {
+    id: 'nvidia-nim',
+    credentialEnv: ['NVIDIA_API_KEY'],
+    endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    endpointKind: 'openai-compatible',
+    publishedLimits: {
+      requestsPerMinute: null,
+      requestsPerDay: null,
+      tokensPerMinute: null,
+      tokensPerDay: null,
+      scope: 'free-trial-account-limits-unverified',
+    },
+    accountVerification: {
+      status: 'verified',
+      source: 'operator_reported_runtime_test_and_nvidia_model_catalog',
+      plan: 'free_trial_rate_limited',
+      allowedModelIds: [
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'nvidia/nemotron-3.5-bolt-e4b',
+        'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      ],
+      verificationDate: '2026-12-03',
+      billingNote:
+        'Free-trial access and rate limits are account-specific; account-level cost and quota limits are not configured.',
+      routingNote:
+        'The super-vl model returned private/nvidia/nemotron-3.5-super-120b-a12b in response metadata and is blocked for exact-routing mismatch.',
+    },
+  },
+  cohere: {
+    id: 'cohere',
+    credentialEnv: ['COHERE_API_KEY'],
+    endpoint: 'https://api.cohere.com/v2/chat',
+    endpointKind: 'native-cohere-v2',
+    publishedLimits: {
+      requestsPerMinutePerModel: 20,
+      requestsPerMonthForTrialKeys: 1_000,
+      scope: 'trial-key-limits; production-key-type-unverified',
+    },
+    accountVerification: {
+      status: 'verified',
+      source: 'operator_reported_runtime_test_and_cohere_documentation',
+      plan: 'trial_or_production_key_unverified',
+      allowedModelIds: [
+        'command-a-plus-05-2026',
+        'command-a-03-2025',
+        'command-r-plus-08-2024',
+      ],
+      verificationDate: '2026-12-03',
+      billingNote:
+        'Cohere trial keys are free and rate-limited; production keys are pay-as-you-go. The configured key type is not verified.',
+    },
+  },
 } as const;
 
 export type CandidateModelId =
@@ -104,7 +158,13 @@ export type CandidateModelId =
   | '@cf/ibm-granite/granite-4.0-h-micro'
   | 'nvidia/nemotron-3.5-bolt'
   | 'nvidia/nemotron-3-ultra-550b'
-  | 'nvidia/nemotron-3-super-120b';
+  | 'nvidia/nemotron-3-super-120b'
+  | 'nvidia/nemotron-3.5-lightning-30b-a3b'
+  | 'nvidia/nemotron-3.5-bolt-e4b'
+  | 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+  | 'command-a-plus-05-2026'
+  | 'command-a-03-2025'
+  | 'command-r-plus-08-2024';
 
 const eligibleModelIdBrand: unique symbol = Symbol('eligible-model-id');
 export type EligibleModelId = CandidateModelId & {
@@ -181,7 +241,7 @@ export interface ModelCandidate {
   accountEligibility: AccountEligibility;
   eligibility: ModelEligibility;
   operatorEnabled: boolean;
-  contextTokens: number;
+  contextTokens: number | null;
   maxInputTokens: number | null;
   maxOutputTokens: number | null;
   outputLimitEvidence: OutputLimitEvidence;
@@ -563,6 +623,255 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
       'Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.',
     accountLimits: blockedCloudflareLimits,
   },
+  'nvidia/nemotron-3.5-lightning-30b-a3b': {
+    providerId: 'nvidia-nim',
+    modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: null,
+    maxInputTokens: null,
+    maxOutputTokens: null,
+    outputLimitEvidence: 'unconfirmed',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: null,
+      outputUsdPerMillionTokens: null,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        maxTokens: 'documented',
+        responseFormat: 'provisional',
+      },
+      jsonSchemaModelSupport: 'provisional',
+      jsonSchemaParameter: 'provisional',
+      strictJsonSchemaParameter: 'provisional',
+      strictJsonSchemaModelSupport: 'provisional',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Operator reports exact routing, connectivity, generation, and strict-schema support. Account billing and quotas plus model context/output limits are unverified, so scheduling remains disabled.',
+    accountLimits: blockedCloudflareLimits,
+  },
+  'nvidia/nemotron-3.5-bolt-e4b': {
+    providerId: 'nvidia-nim',
+    modelId: 'nvidia/nemotron-3.5-bolt-e4b',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: null,
+    maxInputTokens: null,
+    maxOutputTokens: null,
+    outputLimitEvidence: 'unconfirmed',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: null,
+      outputUsdPerMillionTokens: null,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        maxTokens: 'documented',
+        responseFormat: 'provisional',
+      },
+      jsonSchemaModelSupport: 'provisional',
+      jsonSchemaParameter: 'provisional',
+      strictJsonSchemaParameter: 'provisional',
+      strictJsonSchemaModelSupport: 'provisional',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Operator reports exact routing, connectivity, generation, and strict-schema support. Account billing and quotas plus model context/output limits are unverified, so scheduling remains disabled.',
+    accountLimits: blockedCloudflareLimits,
+  },
+  'nvidia/nemotron-3.5-super-vl-120b-a12b': {
+    providerId: 'nvidia-nim',
+    modelId: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    verificationStatus: 'partially_verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'partially_verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: null,
+    maxInputTokens: null,
+    maxOutputTokens: null,
+    outputLimitEvidence: 'unconfirmed',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: null,
+      outputUsdPerMillionTokens: null,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        maxTokens: 'documented',
+        responseFormat: 'provisional',
+      },
+      jsonSchemaModelSupport: 'provisional',
+      jsonSchemaParameter: 'provisional',
+      strictJsonSchemaParameter: 'provisional',
+      strictJsonSchemaModelSupport: 'provisional',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Blocked: NVIDIA returned private/nvidia/nemotron-3.5-super-120b-a12b in provider response metadata instead of the assigned model ID. Billing, quotas, and context/output limits are also unverified.',
+    accountLimits: blockedCloudflareLimits,
+  },
+  'command-a-plus-05-2026': {
+    providerId: 'cohere',
+    modelId: 'command-a-plus-05-2026',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: 131_072,
+    maxInputTokens: null,
+    maxOutputTokens: 65_536,
+    outputLimitEvidence: 'provider_documented',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: null,
+      outputUsdPerMillionTokens: null,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        maxTokens: 'documented',
+        responseFormat: 'documented',
+      },
+      jsonSchemaParameter: 'documented',
+      jsonSchemaModelSupport: 'documented',
+      strictJsonSchemaParameter: 'documented',
+      strictJsonSchemaModelSupport: 'documented',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.',
+    accountLimits: {
+      requestsPerMinute: 20,
+      requestsPerDay: null,
+      tokensPerMinute: null,
+      tokensPerDay: null,
+    },
+  },
+  'command-a-03-2025': {
+    providerId: 'cohere',
+    modelId: 'command-a-03-2025',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: 262_144,
+    maxInputTokens: null,
+    maxOutputTokens: 8_192,
+    outputLimitEvidence: 'provider_documented',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: null,
+      outputUsdPerMillionTokens: null,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        maxTokens: 'documented',
+        responseFormat: 'documented',
+      },
+      jsonSchemaParameter: 'documented',
+      jsonSchemaModelSupport: 'documented',
+      strictJsonSchemaParameter: 'documented',
+      strictJsonSchemaModelSupport: 'documented',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.',
+    accountLimits: {
+      requestsPerMinute: 20,
+      requestsPerDay: null,
+      tokensPerMinute: null,
+      tokensPerDay: null,
+    },
+  },
+  'command-r-plus-08-2024': {
+    providerId: 'cohere',
+    modelId: 'command-r-plus-08-2024',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-03',
+    accountVerificationStatus: 'verified',
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'unknown',
+    eligibility: 'blocked_unverified',
+    operatorEnabled: false,
+    contextTokens: 131_072,
+    maxInputTokens: null,
+    maxOutputTokens: 4_096,
+    outputLimitEvidence: 'provider_documented',
+    applicationMaxOutputTokens: 2_048,
+    publishedPricing: {
+      inputUsdPerMillionTokens: null,
+      outputUsdPerMillionTokens: null,
+      inputNeuronsPerMillionTokens: null,
+      outputNeuronsPerMillionTokens: null,
+    },
+    documentedCapabilities: {
+      ...unconfirmedCapabilities,
+      apiParameters: {
+        ...unconfirmedCapabilities.apiParameters,
+        maxTokens: 'documented',
+        responseFormat: 'documented',
+      },
+      jsonSchemaParameter: 'documented',
+      jsonSchemaModelSupport: 'documented',
+      strictJsonSchemaParameter: 'documented',
+      strictJsonSchemaModelSupport: 'documented',
+    },
+    requiredStructuredOutput: 'strict_json_schema',
+    structuredOutput: 'strict_json_schema',
+    eligibilityReason:
+      'Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.',
+    accountLimits: {
+      requestsPerMinute: 20,
+      requestsPerDay: null,
+      tokensPerMinute: null,
+      tokensPerDay: null,
+    },
+  },
 };
 
 export type EligibleModelCandidate = Omit<
@@ -578,6 +887,7 @@ export type EligibleModelCandidate = Omit<
   | 'applicationMaxOutputTokens'
   | 'maxOutputTokens'
   | 'structuredOutput'
+  | 'contextTokens'
 > & {
   modelId: EligibleModelId;
   eligibility: 'eligible';
@@ -591,6 +901,7 @@ export type EligibleModelCandidate = Omit<
   maxOutputTokens: number;
   requiredStructuredOutput: 'strict_json_schema';
   structuredOutput: 'strict_json_schema';
+  contextTokens: number;
 };
 
 export class ModelNotEligibleError extends Error {
@@ -727,7 +1038,9 @@ export function isCandidateEligible(
   return (
     candidate.providerId === 'groq' ||
     candidate.providerId === 'cloudflare-workers-ai' ||
-    candidate.providerId === 'blockrun'
+    candidate.providerId === 'blockrun' ||
+    candidate.providerId === 'nvidia-nim' ||
+    candidate.providerId === 'cohere'
   );
 }
 
@@ -801,6 +1114,16 @@ export type ProviderCredentials =
       blockrunApiKey: string;
     }
   | {
+      status: 'configured';
+      providerId: 'nvidia-nim';
+      nvidiaApiKey: string;
+    }
+  | {
+      status: 'configured';
+      providerId: 'cohere';
+      cohereApiKey: string;
+    }
+  | {
       status: 'missing_credentials';
       providerId: AiProviderId;
       missing: readonly string[];
@@ -841,13 +1164,33 @@ export function getProviderCredentials(
       cloudflareApiToken,
     };
   }
-  const blockrunApiKey = environment.BLOCKRUN_API_KEY?.trim();
-  return blockrunApiKey
-    ? { status: 'configured', providerId, blockrunApiKey }
+  if (providerId === 'blockrun') {
+    const blockrunApiKey = environment.BLOCKRUN_API_KEY?.trim();
+    return blockrunApiKey
+      ? { status: 'configured', providerId, blockrunApiKey }
+      : {
+          status: 'missing_credentials',
+          providerId,
+          missing: ['BLOCKRUN_API_KEY'],
+        };
+  }
+  if (providerId === 'nvidia-nim') {
+    const nvidiaApiKey = environment.NVIDIA_API_KEY?.trim();
+    return nvidiaApiKey
+      ? { status: 'configured', providerId, nvidiaApiKey }
+      : {
+          status: 'missing_credentials',
+          providerId,
+          missing: ['NVIDIA_API_KEY'],
+        };
+  }
+  const cohereApiKey = environment.COHERE_API_KEY?.trim();
+  return cohereApiKey
+    ? { status: 'configured', providerId, cohereApiKey }
     : {
         status: 'missing_credentials',
         providerId,
-        missing: ['BLOCKRUN_API_KEY'],
+        missing: ['COHERE_API_KEY'],
       };
 }
 
@@ -881,11 +1224,27 @@ export function getProviderCredentialReadiness(
       missing,
     };
   }
-  const configured = Boolean(environment.BLOCKRUN_API_KEY?.trim());
+  if (providerId === 'blockrun') {
+    const configured = Boolean(environment.BLOCKRUN_API_KEY?.trim());
+    return {
+      providerId,
+      configured,
+      missing: configured ? [] : ['BLOCKRUN_API_KEY'],
+    };
+  }
+  if (providerId === 'nvidia-nim') {
+    const configured = Boolean(environment.NVIDIA_API_KEY?.trim());
+    return {
+      providerId,
+      configured,
+      missing: configured ? [] : ['NVIDIA_API_KEY'],
+    };
+  }
+  const configured = Boolean(environment.COHERE_API_KEY?.trim());
   return {
     providerId,
     configured,
-    missing: configured ? [] : ['BLOCKRUN_API_KEY'],
+    missing: configured ? [] : ['COHERE_API_KEY'],
   };
 }
 
