@@ -232,17 +232,14 @@ describe('mocked file-to-report acceptance', () => {
     ]);
   }
 
-  it('keeps an IBM-only upload idle when eligible models have no assessments', async () => {
+  it('keeps an IBM-only upload idle when all catalog candidates are blocked', async () => {
     const report = await acceptedReport([]);
     expectIbmUnchanged(report);
     expect(report.advisoryReport.status).toBe('not_run');
-    expect(report.advisoryReport.models).toHaveLength(6);
+    expect(report.advisoryReport.models).toHaveLength(23);
     expect(
       report.advisoryReport.models.every(
-        (model) =>
-          model.status === 'not_run' &&
-          model.eligibility === 'eligible' &&
-          model.validatedCount === 0,
+        (model) => model.eligibility === 'blocked_unverified',
       ),
     ).toBe(true);
     expect(mocks.runContextualAssessmentJobs).toHaveBeenCalledWith(
@@ -261,20 +258,20 @@ describe('mocked file-to-report acceptance', () => {
     );
   });
 
-  it('renders isolated mock outcomes with eligible models still partially verified', async () => {
+  it('renders isolated mock outcomes and blocked catalog candidates distinctly', async () => {
     const report = await acceptedReport(
       candidateModels.map((_model, index) => outcome(index)),
     );
     expectIbmUnchanged(report);
-    expect(report.advisoryReport.status).toBe('completed');
-    expect(report.advisoryReport.models).toHaveLength(6);
+    expect(report.advisoryReport.status).toBe('partial');
+    expect(report.advisoryReport.models).toHaveLength(23);
     expect(report.advisoryReport.models).toEqual(
       expect.arrayContaining(
         candidateModels.map(([, modelId]) =>
           expect.objectContaining({
             modelId,
             status: 'completed',
-            eligibility: 'eligible',
+            eligibility: 'blocked_unverified',
             validatedCount: 1,
           }),
         ),

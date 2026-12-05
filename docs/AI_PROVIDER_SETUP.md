@@ -80,9 +80,46 @@ Cohere's documented v2 response does not include a resolved model field; the
 adapter uses the assigned request model and rejects a mismatch if the provider
 returns such a field.
 
+OpenRouter entries are `nvidia/nemotron-3.5-lightning:free`,
+`nvidia/nemotron-3.5-super-vl:free`, and
+`baidu/ernie-5.5-flash-preview:free`. OpenRouter's public catalog currently
+lists all three at zero token price and publishes context/output limits. Its
+endpoint metadata does not list `response_format` among the first model's
+supported parameters, despite the operator's reported strict-schema test; that
+conflict and unknown account-level limits keep all three blocked. Requests pin
+the upstream provider and disable fallbacks. See the [OpenRouter API
+reference](https://openrouter.ai/docs/api_reference/overview.md) and each
+[model endpoint listing](https://openrouter.ai/api/v1/models).
+
+SEA-LION entries are `aisingapore/Qwen-SEA-LION-v4-32B-IT` and
+`aisingapore/Gemma-SEA-LION-v4-27B-IT`. AI Singapore documents its
+OpenAI-compatible `/v1/chat/completions` API and 128K contexts for both model
+families. The operator reports a free POC key limited to 10 requests/minute and
+successful strict-schema calls. Daily account quotas and API output limits
+remain unknown, so both candidates stay blocked. See the [SEA-LION API
+guide](https://docs.sea-lion.ai/guides/inferencing/api.md), [Qwen model
+card](https://docs.sea-lion.ai/models/sea-lion-v4/qwen-sea-lion-v4-32b.md),
+and [Gemma model
+card](https://docs.sea-lion.ai/models/sea-lion-v4/gemma-sea-lion-v4-27b.md).
+
+DreamPrompting entries are `groq/qwen/qwen3.6-27b`,
+`google/gemini-3.1-flash-lite`, and `mistral/mistral-small-latest`. Its
+[API documentation](https://dreamprompting.com/api-docs) describes a free API
+key, an OpenAI-compatible chat-completions endpoint, 100 requests/minute per
+IP, and rolling account quotas of 5,000 requests and 500,000 tokens per day;
+it caps inputs at 32,000 tokens and outputs at 8,192. Requests explicitly set
+`allow_fallback: false`; the adapter checks the resolved model, `provider`, and
+`X-Served-By` against the requested upstream. The operator reports successful
+strict-schema tests, but schema support is not documented, and the configured
+key has not been verified to use DreamPrompting's free quota rather than
+bring-your-own-provider credentials. Local quota reservations do not include
+DreamPrompting usage from outside this application. All three candidates
+remain blocked.
+
 Backend-only credential names are `GROQ_API_KEY`,
 `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `BLOCKRUN_API_KEY`,
-`NVIDIA_API_KEY`, and `COHERE_API_KEY`;
+`NVIDIA_API_KEY`, `COHERE_API_KEY`, `OPENROUTER_API_KEY`, and
+`SEA_LION_API_KEY`, and `DREAMPROMPTING_API_KEY`;
 setting them does not enable any candidate. Adapters read credentials only
 when invoked.
 No credentials are needed or consumed in this phase.
@@ -118,7 +155,7 @@ connected to an API route or the IBM assessment flow. It requires prebuilt,
 context-bounded requests and reserves configured rate/token budgets before
 dispatch. Cloudflare Neuron reservations use the shared 10,000-Neuron daily
 limit and recent SQLite attempt usage; they do not include provider usage from
-outside this application. All fifteen configured models remain blocked and
+outside this application. All twenty-three configured models remain blocked and
 operator-disabled, so the scheduler currently reports blocked models and makes
 no provider calls. No API credentials, live requests, or runtime checks are
 required for its tests.

@@ -2,11 +2,14 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BatchLedger } from '../../src/ai/batchLedger.js';
 import {
   getEligibleModels,
+  MODEL_CANDIDATES,
+  type CandidateModelId,
   type EligibleModelCandidate,
+  type ModelCandidate,
 } from '../../src/ai/config.js';
 import type {
   SchedulerBatchInput,
@@ -29,6 +32,28 @@ const model = {
   modelId: 'openai/gpt-oss-120b',
   applicationMaxOutputTokens: 512,
 } as unknown as EligibleModelCandidate;
+const originalCandidates = new Map<CandidateModelId, ModelCandidate>();
+
+function enableTestModels(...modelIds: CandidateModelId[]) {
+  for (const modelId of modelIds) {
+    const candidate = MODEL_CANDIDATES[modelId];
+    if (!originalCandidates.has(modelId)) {
+      originalCandidates.set(modelId, structuredClone(candidate));
+    }
+    candidate.verificationStatus = 'verified';
+    candidate.accountVerificationStatus = 'verified';
+    candidate.runtimeVerificationStatus = 'verified';
+    candidate.accountEligibility = 'zero_cost_eligible';
+    candidate.eligibility = 'eligible';
+    candidate.operatorEnabled = true;
+    candidate.structuredOutput = 'strict_json_schema';
+    candidate.documentedCapabilities.apiParameters.responseFormat = 'documented';
+    candidate.documentedCapabilities.strictJsonSchemaParameter = 'documented';
+    candidate.documentedCapabilities.strictJsonSchemaModelSupport = 'documented';
+    candidate.maxOutputTokens ??= 4_096;
+    candidate.outputLimitEvidence = 'provider_documented';
+  }
+}
 
 function createScheduler(
   status: SchedulerRunResult['jobs'][number]['status'] = 'succeeded',
@@ -85,6 +110,14 @@ function createScheduler(
 describe('contextual assessment scheduler integration', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    originalCandidates.clear();
+  });
+
+  afterEach(() => {
+    for (const [modelId, candidate] of originalCandidates) {
+      Object.assign(MODEL_CANDIDATES[modelId], candidate);
+    }
+    originalCandidates.clear();
   });
 
   it('does not invoke scheduling when credentials exist without explicit opt-in', async () => {
@@ -463,6 +496,7 @@ describe('contextual assessment scheduler integration', () => {
   });
 
   it('randomizes model order while assigning each component to one distinct model', async () => {
+    enableTestModels('openai/gpt-oss-20b', 'qwen/qwen3.8-27b');
     const twoButtonHtml =
       '<!doctype html><html><body><button>Save</button><button>Cancel</button></body></html>';
     const context = adaptContextSnapshotV2(
@@ -481,12 +515,17 @@ describe('contextual assessment scheduler integration', () => {
     const batch = scheduler.run.mock.calls[0]?.[0][0];
     expect(batch?.assessments).toHaveLength(2);
     expect(batch?.assessments.map((assessment) => assessment.modelId)).toEqual([
-      'openai/gpt-oss-20b',
       'qwen/qwen3.8-27b',
+      'openai/gpt-oss-20b',
     ]);
   });
 
   it('tries at most three distinct models when a validated assessment abstains', async () => {
+    enableTestModels(
+      'openai/gpt-oss-20b',
+      'qwen/qwen3.8-27b',
+      '@cf/zai-org/glm-4.7-flash',
+    );
     const context = adaptContextSnapshotV2(extractHtmlContextResultV2(html));
     const modelIds: string[] = [];
     let runNumber = 0;
@@ -555,9 +594,9 @@ describe('contextual assessment scheduler integration', () => {
 
     expect(scheduler.run).toHaveBeenCalledTimes(3);
     expect(modelIds).toEqual([
-      'openai/gpt-oss-20b',
       'qwen/qwen3.8-27b',
       '@cf/zai-org/glm-4.7-flash',
+      'openai/gpt-oss-20b',
     ]);
     expect(execution.outcomes).toHaveLength(3);
     expect(execution.outcomes.map((item) => item.normalizedResult?.status))

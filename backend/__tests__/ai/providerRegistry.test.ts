@@ -65,6 +65,25 @@ describe('provider registry', () => {
     ).toMatchObject({ status: 'disabled' });
   });
 
+  it('registers OpenRouter, SEA-LION, and DreamPrompting without enabling unverified account configurations', () => {
+    const registry = createProviderRegistry({
+      OPENROUTER_API_KEY: 'test-openrouter-secret-placeholder',
+      SEA_LION_API_KEY: 'test-sealion-secret-placeholder',
+      DREAMPROMPTING_API_KEY: 'test-dream-prompting-secret-placeholder',
+    });
+    expect(registry.getAdapter('openrouter')?.providerId).toBe('openrouter');
+    expect(registry.getAdapter('sea-lion')?.providerId).toBe('sea-lion');
+    expect(registry.getAdapter('dream-prompting')?.providerId).toBe(
+      'dream-prompting',
+    );
+    expect(registry.getModelStatus('nvidia/nemotron-3.5-super-vl:free'))
+      .toMatchObject({ status: 'disabled' });
+    expect(registry.getModelStatus('aisingapore/Qwen-SEA-LION-v4-32B-IT'))
+      .toMatchObject({ status: 'disabled' });
+    expect(registry.getModelStatus('groq/qwen/qwen3.6-27b'))
+      .toMatchObject({ status: 'disabled' });
+  });
+
   it('does not return ready when a verified model lacks credentials', () => {
     enableModel('openai/gpt-oss-20b');
     expect(

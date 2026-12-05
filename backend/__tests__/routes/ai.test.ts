@@ -71,6 +71,12 @@ describe('AI status routes during provider migration', () => {
     vi.stubEnv('BLOCKRUN_API_KEY', 'test-blockrun-secret-placeholder');
     vi.stubEnv('NVIDIA_API_KEY', 'test-nvidia-secret-placeholder');
     vi.stubEnv('COHERE_API_KEY', 'test-cohere-secret-placeholder');
+    vi.stubEnv('OPENROUTER_API_KEY', 'test-openrouter-secret-placeholder');
+    vi.stubEnv('SEA_LION_API_KEY', 'test-sealion-secret-placeholder');
+    vi.stubEnv(
+      'DREAMPROMPTING_API_KEY',
+      'test-dream-prompting-secret-placeholder',
+    );
     vi.stubEnv('RAC_CONTEXTUAL_AI_ENABLED', '');
     vi.stubEnv('RAC_AI_LIVE_TEST_ENABLED', '');
 
@@ -84,6 +90,9 @@ describe('AI status routes during provider migration', () => {
       expect(body).not.toContain('test-blockrun-secret-placeholder');
       expect(body).not.toContain('test-nvidia-secret-placeholder');
       expect(body).not.toContain('test-cohere-secret-placeholder');
+      expect(body).not.toContain('test-openrouter-secret-placeholder');
+      expect(body).not.toContain('test-sealion-secret-placeholder');
+      expect(body).not.toContain('test-dream-prompting-secret-placeholder');
       expect(JSON.parse(body)).toMatchObject({
         providers: [
           { providerId: 'groq', configured: true, missing: [] },
@@ -107,6 +116,21 @@ describe('AI status routes during provider migration', () => {
             configured: true,
             missing: [],
           },
+          {
+            providerId: 'openrouter',
+            configured: true,
+            missing: [],
+          },
+          {
+            providerId: 'sea-lion',
+            configured: true,
+            missing: [],
+          },
+          {
+            providerId: 'dream-prompting',
+            configured: true,
+            missing: [],
+          },
         ],
         contextualAiOptIn: 'disabled',
         liveTestOptIn: 'disabled',
@@ -114,7 +138,7 @@ describe('AI status routes during provider migration', () => {
         providerConnectivityChecked: false,
       });
       const models = JSON.parse(body).models;
-      expect(models).toHaveLength(15);
+      expect(models).toHaveLength(23);
       expect(
         models.filter(
           (model: { providerId: string }) => model.providerId === 'blockrun',

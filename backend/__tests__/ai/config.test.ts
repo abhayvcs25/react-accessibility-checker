@@ -40,6 +40,20 @@ const expectedCohereModels: CandidateModelId[] = [
   'command-a-03-2025',
   'command-r-plus-08-2024',
 ];
+const expectedOpenRouterModels: CandidateModelId[] = [
+  'nvidia/nemotron-3.5-lightning:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'baidu/ernie-5.5-flash-preview:free',
+];
+const expectedSeaLionModels: CandidateModelId[] = [
+  'aisingapore/Qwen-SEA-LION-v4-32B-IT',
+  'aisingapore/Gemma-SEA-LION-v4-27B-IT',
+];
+const expectedDreamPromptingModels: CandidateModelId[] = [
+  'groq/qwen/qwen3.6-27b',
+  'google/gemini-3.1-flash-lite',
+  'mistral/mistral-small-latest',
+];
 
 function makeVerifiedCandidate(
   overrides: Partial<ModelCandidate> = {},
@@ -65,6 +79,9 @@ describe('shared model catalog', () => {
         ...expectedBlockRunModels,
         ...expectedNvidiaNimModels,
         ...expectedCohereModels,
+        ...expectedOpenRouterModels,
+        ...expectedSeaLionModels,
+        ...expectedDreamPromptingModels,
       ].sort(),
     );
     for (const modelId of expectedGroqModels) {
@@ -83,6 +100,15 @@ describe('shared model catalog', () => {
     }
     for (const modelId of expectedCohereModels) {
       expect(MODEL_CANDIDATES[modelId].providerId).toBe('cohere');
+    }
+    for (const modelId of expectedOpenRouterModels) {
+      expect(MODEL_CANDIDATES[modelId].providerId).toBe('openrouter');
+    }
+    for (const modelId of expectedSeaLionModels) {
+      expect(MODEL_CANDIDATES[modelId].providerId).toBe('sea-lion');
+    }
+    for (const modelId of expectedDreamPromptingModels) {
+      expect(MODEL_CANDIDATES[modelId].providerId).toBe('dream-prompting');
     }
   });
 
@@ -186,6 +212,74 @@ describe('shared model catalog', () => {
         operatorEnabled: false,
         requiredStructuredOutput: 'strict_json_schema',
         structuredOutput: 'strict_json_schema',
+      });
+      expect(isModelEligible(modelId)).toBe(false);
+    }
+    expect(AI_PROVIDERS.openrouter).toMatchObject({
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      credentialEnv: ['OPENROUTER_API_KEY'],
+      accountVerification: {
+        plan: 'free_models',
+        allowedModelIds: expectedOpenRouterModels,
+      },
+    });
+    for (const modelId of expectedOpenRouterModels) {
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
+        accountEligibility: 'unknown',
+        eligibility: 'blocked_unverified',
+        operatorEnabled: false,
+        publishedPricing: {
+          inputUsdPerMillionTokens: 0,
+          outputUsdPerMillionTokens: 0,
+        },
+      });
+      expect(isModelEligible(modelId)).toBe(false);
+    }
+    expect(MODEL_CANDIDATES['nvidia/nemotron-3.5-lightning:free'].eligibilityReason)
+      .toContain('does not list response_format');
+    expect(AI_PROVIDERS['sea-lion']).toMatchObject({
+      endpoint: 'https://api.sea-lion.ai/v1/chat/completions',
+      credentialEnv: ['SEA_LION_API_KEY'],
+      publishedLimits: { requestsPerMinute: 10 },
+      accountVerification: {
+        plan: 'free_poc_trial',
+        allowedModelIds: expectedSeaLionModels,
+      },
+    });
+    for (const modelId of expectedSeaLionModels) {
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
+        accountEligibility: 'unknown',
+        eligibility: 'blocked_unverified',
+        operatorEnabled: false,
+        contextTokens: 131_072,
+        maxOutputTokens: null,
+        accountLimits: { requestsPerMinute: 10 },
+      });
+      expect(isModelEligible(modelId)).toBe(false);
+    }
+    expect(AI_PROVIDERS['dream-prompting']).toMatchObject({
+      endpoint: 'https://dreamprompting.com/api/v1/chat/completions',
+      credentialEnv: ['DREAMPROMPTING_API_KEY'],
+      publishedLimits: {
+        requestsPerMinute: 100,
+        requestsPerDay: 5_000,
+        tokensPerDay: 500_000,
+        maxInputTokens: 32_000,
+        maxOutputTokens: 8_192,
+      },
+      accountVerification: {
+        plan: 'free_account',
+        allowedModelIds: expectedDreamPromptingModels,
+      },
+    });
+    for (const modelId of expectedDreamPromptingModels) {
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
+        accountEligibility: 'unknown',
+        eligibility: 'blocked_unverified',
+        operatorEnabled: false,
+        contextTokens: 40_192,
+        maxInputTokens: 32_000,
+        maxOutputTokens: 8_192,
       });
       expect(isModelEligible(modelId)).toBe(false);
     }
@@ -599,6 +693,18 @@ describe('server-side provider credentials', () => {
       getProviderCredentialReadiness('cohere', {
         COHERE_API_KEY: 'test-cohere-secret-placeholder',
       }),
+      getProviderCredentialReadiness('openrouter', {}),
+      getProviderCredentialReadiness('openrouter', {
+        OPENROUTER_API_KEY: 'test-openrouter-secret-placeholder',
+      }),
+      getProviderCredentialReadiness('sea-lion', {}),
+      getProviderCredentialReadiness('sea-lion', {
+        SEA_LION_API_KEY: 'test-sealion-secret-placeholder',
+      }),
+      getProviderCredentialReadiness('dream-prompting', {}),
+      getProviderCredentialReadiness('dream-prompting', {
+        DREAMPROMPTING_API_KEY: 'test-dream-prompting-secret-placeholder',
+      }),
     ];
 
     expect(readiness).toEqual([
@@ -652,6 +758,36 @@ describe('server-side provider credentials', () => {
         configured: true,
         missing: [],
       },
+      {
+        providerId: 'openrouter',
+        configured: false,
+        missing: ['OPENROUTER_API_KEY'],
+      },
+      {
+        providerId: 'openrouter',
+        configured: true,
+        missing: [],
+      },
+      {
+        providerId: 'sea-lion',
+        configured: false,
+        missing: ['SEA_LION_API_KEY'],
+      },
+      {
+        providerId: 'sea-lion',
+        configured: true,
+        missing: [],
+      },
+      {
+        providerId: 'dream-prompting',
+        configured: false,
+        missing: ['DREAMPROMPTING_API_KEY'],
+      },
+      {
+        providerId: 'dream-prompting',
+        configured: true,
+        missing: [],
+      },
     ]);
     expect(JSON.stringify(readiness)).not.toContain('test-groq-secret-placeholder');
     expect(JSON.stringify(readiness)).not.toContain(
@@ -661,6 +797,11 @@ describe('server-side provider credentials', () => {
     expect(JSON.stringify(readiness)).not.toContain('test-blockrun-secret-placeholder');
     expect(JSON.stringify(readiness)).not.toContain('test-nvidia-secret-placeholder');
     expect(JSON.stringify(readiness)).not.toContain('test-cohere-secret-placeholder');
+    expect(JSON.stringify(readiness)).not.toContain('test-openrouter-secret-placeholder');
+    expect(JSON.stringify(readiness)).not.toContain('test-sealion-secret-placeholder');
+    expect(JSON.stringify(readiness)).not.toContain(
+      'test-dream-prompting-secret-placeholder',
+    );
   });
 
   it('keeps server opt-ins default-off and accepts only exact booleans', () => {
@@ -755,6 +896,51 @@ describe('server-side provider credentials', () => {
       status: 'configured',
       providerId: 'cohere',
       cohereApiKey: 'cohere-placeholder',
+    });
+  });
+
+  it('requires and trims OpenRouter and SEA-LION API keys', () => {
+    expect(getProviderCredentials('openrouter', {})).toMatchObject({
+      status: 'missing_credentials',
+      missing: ['OPENROUTER_API_KEY'],
+    });
+    expect(
+      getProviderCredentials('openrouter', {
+        OPENROUTER_API_KEY: ' openrouter-placeholder ',
+      }),
+    ).toMatchObject({
+      status: 'configured',
+      providerId: 'openrouter',
+      openrouterApiKey: 'openrouter-placeholder',
+    });
+    expect(getProviderCredentials('sea-lion', {})).toMatchObject({
+      status: 'missing_credentials',
+      missing: ['SEA_LION_API_KEY'],
+    });
+    expect(
+      getProviderCredentials('sea-lion', {
+        SEA_LION_API_KEY: ' sealion-placeholder ',
+      }),
+    ).toMatchObject({
+      status: 'configured',
+      providerId: 'sea-lion',
+      seaLionApiKey: 'sealion-placeholder',
+    });
+  });
+
+  it('requires and trims the DreamPrompting API key', () => {
+    expect(getProviderCredentials('dream-prompting', {})).toMatchObject({
+      status: 'missing_credentials',
+      missing: ['DREAMPROMPTING_API_KEY'],
+    });
+    expect(
+      getProviderCredentials('dream-prompting', {
+        DREAMPROMPTING_API_KEY: ' dream-prompting-placeholder ',
+      }),
+    ).toMatchObject({
+      status: 'configured',
+      providerId: 'dream-prompting',
+      dreamPromptingApiKey: 'dream-prompting-placeholder',
     });
   });
 

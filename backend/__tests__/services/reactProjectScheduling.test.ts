@@ -6,8 +6,8 @@ import { buildProjectCandidateGroups } from '../../src/services/reactProjectCand
 import { adaptReactProjectIndex } from '../../src/services/reactProjectAdapter.js';
 import type { ProjectIndexTarget } from '../../src/types/reactProject.js';
 
-describe('Prompt 04 — project rules, candidates, and fifteen-model scheduling', () => {
-  it('keeps the exact 15 configured MODEL_CANDIDATES intact', () => {
+describe('Prompt 04 — project rules, candidates, and twenty-three-model scheduling', () => {
+  it('keeps the exact 23 configured MODEL_CANDIDATES intact', () => {
     const ids = Object.values(MODEL_CANDIDATES).map((m) => m.modelId);
     expect(ids).toEqual([
       'openai/gpt-oss-120b',
@@ -25,6 +25,14 @@ describe('Prompt 04 — project rules, candidates, and fifteen-model scheduling'
       'command-a-plus-05-2026',
       'command-a-03-2025',
       'command-r-plus-08-2024',
+      'nvidia/nemotron-3.5-lightning:free',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'baidu/ernie-5.5-flash-preview:free',
+      'aisingapore/Qwen-SEA-LION-v4-32B-IT',
+      'aisingapore/Gemma-SEA-LION-v4-27B-IT',
+      'groq/qwen/qwen3.6-27b',
+      'google/gemini-3.1-flash-lite',
+      'mistral/mistral-small-latest',
     ]);
   });
 

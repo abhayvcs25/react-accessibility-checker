@@ -12,6 +12,7 @@ import { createCloudflareProviderAdapter } from './cloudflareProviderClient.js';
 import { createBlockRunProviderAdapter } from './blockrunProviderClient.js';
 import { createNvidiaNimProviderAdapter } from './nvidiaNimProviderClient.js';
 import { createCohereProviderAdapter } from './cohereProviderClient.js';
+import { createAdditionalOpenAiCompatibleProviderAdapter } from './openAiCompatibleAdditionalProviderClient.js';
 
 export type ModelRuntimeStatus =
   | {
@@ -32,7 +33,10 @@ export interface ProviderRegistry {
       | 'cloudflare-workers-ai'
       | 'blockrun'
       | 'nvidia-nim'
-      | 'cohere',
+      | 'cohere'
+      | 'openrouter'
+      | 'sea-lion'
+      | 'dream-prompting',
   ): ProviderAdapter | null;
   getModelStatus(modelId: CandidateModelId): ModelRuntimeStatus;
   assertWorkerAssignment(
@@ -75,7 +79,10 @@ export function createProviderRegistry(
       | 'cloudflare-workers-ai'
       | 'blockrun'
       | 'nvidia-nim'
-      | 'cohere',
+      | 'cohere'
+      | 'openrouter'
+      | 'sea-lion'
+      | 'dream-prompting',
       ProviderAdapter
     >
   > = {
@@ -87,6 +94,21 @@ export function createProviderRegistry(
     blockrun: createBlockRunProviderAdapter({ environment, fetcher }),
     'nvidia-nim': createNvidiaNimProviderAdapter({ environment, fetcher }),
     cohere: createCohereProviderAdapter({ environment, fetcher }),
+    openrouter: createAdditionalOpenAiCompatibleProviderAdapter('openrouter', {
+      environment,
+      fetcher,
+    }),
+    'sea-lion': createAdditionalOpenAiCompatibleProviderAdapter('sea-lion', {
+      environment,
+      fetcher,
+    }),
+    'dream-prompting': createAdditionalOpenAiCompatibleProviderAdapter(
+      'dream-prompting',
+      {
+        environment,
+        fetcher,
+      },
+    ),
   };
 
   return {

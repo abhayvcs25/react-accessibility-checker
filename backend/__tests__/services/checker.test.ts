@@ -167,8 +167,8 @@ describe('analyzeHtml context extraction integration', () => {
         models: expect.arrayContaining([
           expect.objectContaining({
             modelId: 'openai/gpt-oss-120b',
-            status: 'not_run',
-            eligibility: 'eligible',
+            status: 'blocked',
+            eligibility: 'blocked_unverified',
             validatedCount: 0,
           }),
         ]),
@@ -205,12 +205,12 @@ describe('analyzeHtml context extraction integration', () => {
         help: 'https://example.test/rule',
       },
     ]);
-    expect(response.advisoryReport.models).toHaveLength(6);
+    expect(response.advisoryReport.models).toHaveLength(23);
     expect(
       response.advisoryReport.models.every(
         (model) =>
-          model.status === 'not_run' &&
-          model.eligibility === 'eligible' &&
+          model.status === 'blocked' &&
+          model.eligibility === 'blocked_unverified' &&
           model.validatedCount === 0 &&
           model.jobCount === 0,
       ),

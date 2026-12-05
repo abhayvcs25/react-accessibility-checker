@@ -15,6 +15,9 @@ router.get('/api/ai/readiness', (_req, res) => {
     'blockrun',
     'nvidia-nim',
     'cohere',
+    'openrouter',
+    'sea-lion',
+    'dream-prompting',
   ] as const).map(
     (providerId) => getProviderCredentialReadiness(providerId),
   );

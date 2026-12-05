@@ -410,13 +410,23 @@ class BudgetController {
       const modelMinute = this.modelReservations(model, oneMinuteAgo);
       const modelDay = this.modelReservations(model, oneDayAgo);
       const providerMinute =
-        model.providerId === 'cloudflare-workers-ai'
+        model.providerId === 'cloudflare-workers-ai' ||
+        model.providerId === 'sea-lion' ||
+        model.providerId === 'dream-prompting'
           ? this.reservations.filter(
               (reservation) =>
                 reservation.providerId === model.providerId &&
                 reservation.timestamp > oneMinuteAgo,
             )
           : modelMinute;
+      const providerDay =
+        model.providerId === 'dream-prompting'
+          ? this.reservations.filter(
+              (reservation) =>
+                reservation.providerId === model.providerId &&
+                reservation.timestamp > oneDayAgo,
+            )
+          : modelDay;
 
       const limits = model.accountLimits;
       const waits = [
@@ -483,6 +493,45 @@ class BudgetController {
           const nextUtcDay = utcDayStart + 24 * 60 * 60 * 1_000;
           waits.push(Math.max(1, nextUtcDay - currentTime));
         }
+      } else if (model.providerId === 'sea-lion') {
+        waits.push(
+          this.waitForWindow(
+            providerMinute,
+            currentTime,
+            AI_PROVIDERS['sea-lion'].publishedLimits.requestsPerMinute,
+            60_000,
+            1,
+            'providerRequestsPerMinute',
+          ),
+        );
+      } else if (model.providerId === 'dream-prompting') {
+        const limits = AI_PROVIDERS['dream-prompting'].publishedLimits;
+        waits.push(
+          this.waitForWindow(
+            providerMinute,
+            currentTime,
+            limits.requestsPerMinute,
+            60_000,
+            1,
+            'providerRequestsPerMinute',
+          ),
+          this.waitForWindow(
+            providerDay,
+            currentTime,
+            limits.requestsPerDay,
+            24 * 60 * 60 * 1_000,
+            1,
+            'providerRequestsPerDay',
+          ),
+          this.waitForWindow(
+            providerDay,
+            currentTime,
+            limits.tokensPerDay,
+            24 * 60 * 60 * 1_000,
+            tokenCount,
+            'providerTokensPerDay',
+          ),
+        );
       }
 
       const waitMs = Math.max(...waits);
@@ -641,6 +690,9 @@ export class BoundedAssessmentScheduler {
       'blockrun',
       'nvidia-nim',
       'cohere',
+      'openrouter',
+      'sea-lion',
+      'dream-prompting',
     ] as const) {
       const adapter = options.adapters[providerId];
       if (adapter && adapter.providerId !== providerId) {
