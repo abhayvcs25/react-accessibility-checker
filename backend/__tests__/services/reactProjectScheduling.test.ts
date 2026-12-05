@@ -116,7 +116,9 @@ export function App() {
     expect(serializedUnits).not.toContain('.env');
 
     // Rules 1, 2, 13, 15, 19 must have 0 scheduled units
-    const scheduledRuleIds = new Set(receivedUnits.map((u) => u.ruleId));
+    const scheduledRuleIds = new Set(
+      receivedUnits.flatMap((unit) => unit.rules ?? (unit.ruleId ? [unit.ruleId] : [])),
+    );
     expect(scheduledRuleIds.has('IMG-ALT-RELEVANCE')).toBe(false);
     expect(scheduledRuleIds.has('IMG-ALT-CLARITY')).toBe(false);
     expect(scheduledRuleIds.has('ARIA-NAME-CLARITY')).toBe(false);
@@ -184,7 +186,7 @@ function makeButtonTarget(
 
   it('caps scheduled units at 20 and marks excess eligible units as not_assessed with request-budget', () => {
     const targets: ProjectIndexTarget[] = [];
-    for (let i = 1; i <= 15; i++) {
+    for (let i = 1; i <= 25; i++) {
       targets.push(makeButtonTarget(`rs-${i}`, 'src/Page.tsx', i, `Action ${i}`));
     }
 
@@ -210,7 +212,9 @@ function makeButtonTarget(
     expect(adapted.budget.notAssessedCount).toBeGreaterThan(0);
     expect(adapted.adapterResult.status === 'ready' || adapted.adapterResult.status === 'partial').toBe(true);
     if (adapted.adapterResult.status === 'ready' || adapted.adapterResult.status === 'partial') {
-      expect(adapted.adapterResult.input.units).toHaveLength(20);
+      expect(adapted.adapterResult.input.units).toHaveLength(25);
+      expect(adapted.adapterResult.input.units.filter((unit) => (unit.rules?.length ?? 0) > 0))
+        .toHaveLength(20);
     }
     const hasBudgetReason = adapted.ruleCoverage.some((r) => r.reasons.includes('request-budget'));
     expect(hasBudgetReason).toBe(true);

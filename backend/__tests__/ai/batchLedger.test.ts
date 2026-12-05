@@ -7,7 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { createInterface } from 'node:readline';
 import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BatchLedger, type CreateJobInput } from '../../src/ai/batchLedger.js';
+import {
+  BatchLedger,
+  deriveTargetAssessmentStatus,
+  type CreateJobInput,
+} from '../../src/ai/batchLedger.js';
 
 let temporaryDirectory: string;
 let ledgerPath: string;
@@ -223,6 +227,7 @@ describe('persistent AI batch ledger', () => {
       extractedTargetCount: 1,
       eligibleTargetCount: 1,
     });
+
     ledger.createTarget({
       targetId: 'proj:phase-2:src/App.tsx:10:2:button',
       analysisId: 'analysis-phase-2',
@@ -298,6 +303,133 @@ describe('persistent AI batch ledger', () => {
       status: 'succeeded',
       attempt_count: 1,
       active_attempt_id: null,
+    });
+  });
+
+  it('stores complete multi-rule results atomically and derives target status', () => {
+    const targetId = 'target-multi-rule';
+    ledger.createAnalysis({
+      analysisId: 'analysis-multi-rule',
+      projectId: 'project-multi-rule',
+      mode: 'distributed',
+      targetCeiling: 10,
+      extractedTargetCount: 1,
+      eligibleTargetCount: 1,
+    });
+    ledger.createTarget({
+      targetId,
+      analysisId: 'analysis-multi-rule',
+      projectId: 'project-multi-rule',
+      targetKind: 'button',
+      filePath: 'src/App.tsx',
+      startLine: 10,
+      startColumn: 4,
+    });
+    ledger.setTargetRuleEligibility({
+      analysisId: 'analysis-multi-rule',
+      targetId,
+      ruleId: 'BUTTON-PURPOSE-CLARITY',
+      status: 'eligible',
+      evidenceRefIds: ['evidence-purpose'],
+    });
+    ledger.setTargetRuleEligibility({
+      analysisId: 'analysis-multi-rule',
+      targetId,
+      ruleId: 'BUTTON-NAME-AMBIGUITY',
+      status: 'eligible',
+      evidenceRefIds: ['evidence-name'],
+    });
+    ledger.setTargetRuleEligibility({
+      analysisId: 'analysis-multi-rule',
+      targetId,
+      ruleId: 'BUTTON-ACTION-CONSISTENCY',
+      status: 'skipped',
+      reason: 'Runtime handler behavior is unavailable.',
+    });
+    ledger.createAiTargetJob({
+      aiJobId: 'ai-job-multi-rule',
+      analysisId: 'analysis-multi-rule',
+      targetId,
+      ruleIds: ['BUTTON-PURPOSE-CLARITY', 'BUTTON-NAME-AMBIGUITY'],
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-20b',
+    });
+    ledger.claimAiTargetJob(
+      'ai-job-multi-rule',
+      'ai-worker-multi',
+      'attempt-multi',
+      'fence-multi',
+      'groq',
+      'openai/gpt-oss-20b',
+    );
+    expect(() => ledger.submitTargetRuleResults([{
+      aiJobId: 'ai-job-multi-rule',
+      attemptId: 'attempt-multi',
+      fencingToken: 'fence-multi',
+      targetId,
+      ruleId: 'BUTTON-PURPOSE-CLARITY',
+      status: 'potential_issue',
+      explanation: 'Violation: The button label does not communicate its action.',
+      evidenceRefIds: ['evidence-purpose'],
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-20b',
+      schemaVersion: 'schema-v2',
+    }])).toThrow('every eligible rule exactly once');
+    ledger.submitTargetRuleResults([
+      {
+        aiJobId: 'ai-job-multi-rule',
+        attemptId: 'attempt-multi',
+        fencingToken: 'fence-multi',
+        targetId,
+        ruleId: 'BUTTON-PURPOSE-CLARITY',
+        status: 'potential_issue',
+        explanation: 'Violation: The button label does not communicate its action.',
+        evidenceRefIds: ['evidence-purpose'],
+        providerId: 'groq',
+        modelId: 'openai/gpt-oss-20b',
+        schemaVersion: 'schema-v2',
+      },
+      {
+        aiJobId: 'ai-job-multi-rule',
+        attemptId: 'attempt-multi',
+        fencingToken: 'fence-multi',
+        targetId,
+        ruleId: 'BUTTON-NAME-AMBIGUITY',
+        status: 'no_issue_detected',
+        explanation: 'Not violation: The button label is specific and distinguishable.',
+        evidenceRefIds: ['evidence-name'],
+        providerId: 'groq',
+        modelId: 'openai/gpt-oss-20b',
+        schemaVersion: 'schema-v2',
+      },
+    ]);
+
+    expect(ledger.getTargetAssessmentStatus('ai-job-multi-rule'))
+      .toBe('potential_issue');
+    expect(deriveTargetAssessmentStatus(['no_issue_detected', 'no_issue_detected']))
+      .toBe('no_issue_detected');
+    expect(deriveTargetAssessmentStatus(['no_issue_detected', 'insufficient_context']))
+      .toBe('insufficient_context');
+    expect(deriveTargetAssessmentStatus([])).toBe('cannot_be_assessed');
+
+    const database = new DatabaseSync(ledgerPath, { readOnly: true });
+    const storedResults = database.prepare(`
+      SELECT rule_id, status FROM target_rule_results
+      WHERE ai_job_id = ? ORDER BY rule_id;
+    `).all('ai-job-multi-rule');
+    const withheldRule = database.prepare(`
+      SELECT status, reason FROM target_rule_eligibility
+      WHERE target_id = ? AND rule_id = ?;
+    `).get(targetId, 'BUTTON-ACTION-CONSISTENCY');
+    database.close();
+
+    expect(storedResults).toEqual([
+      { rule_id: 'BUTTON-NAME-AMBIGUITY', status: 'no_issue_detected' },
+      { rule_id: 'BUTTON-PURPOSE-CLARITY', status: 'potential_issue' },
+    ]);
+    expect(withheldRule).toEqual({
+      status: 'skipped',
+      reason: 'Runtime handler behavior is unavailable.',
     });
   });
 

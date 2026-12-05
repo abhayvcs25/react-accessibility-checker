@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BatchLedger } from '../../src/ai/batchLedger.js';
 import {
@@ -23,6 +24,7 @@ import { adaptReactSourceSnapshot } from '../../src/services/reactSourceAdapter.
 import { extractReactSourceTargets } from '../../src/services/reactSourceExtractor.js';
 import { SOURCE_RULE_POLICIES } from '../../src/services/reactSourceRuleMap.js';
 import { runContextualAssessmentJobs } from '../../src/services/contextualAssessmentScheduler.js';
+import type { ContextAdapterResult } from '../../src/types/contextV2.js';
 
 const html = '<!doctype html><html><body><button>Continue</button></body></html>';
 const filename = 'sample.html';
@@ -73,12 +75,17 @@ function createScheduler(
         status === 'succeeded'
           ? {
               targetId: preparedRequest.job.componentId,
-              ruleId: preparedRequest.job.ruleIds[0] ?? '',
-              status: 'potential_issue',
-              explanation: 'Violation: The available label may not explain the action.',
-              evidenceRefs: [...preparedRequest.sentEvidenceRefIds],
               providerId: model.providerId,
               modelId: model.modelId,
+              results: preparedRequest.job.ruleIds.map((ruleId) => ({
+                targetId: preparedRequest.job.componentId,
+                ruleId,
+                status: 'potential_issue',
+                explanation: 'Violation: The available label may not explain the action.',
+                evidenceRefs: [...preparedRequest.sentEvidenceRefIds],
+                providerId: model.providerId,
+                modelId: model.modelId,
+              })),
             }
           : null;
       return {
@@ -181,15 +188,14 @@ describe('contextual assessment scheduler integration', () => {
       prepared?.request.messages[1]?.content ?? '{}',
     ) as {
       targetId?: string;
-      ruleId?: string;
-      ruleGuidance?: string;
+      rules?: Array<{ ruleId?: string; guidance?: string }>;
       context?: {
         evidence?: Array<{ id: string; text?: string; recordType?: string }>;
       };
     };
     expect(requestBody.targetId).toBe(prepared?.job.componentId);
-    expect(requestBody.ruleId).toBe('BUTTON-PURPOSE-CLARITY');
-    expect(requestBody.ruleGuidance).toContain(
+    expect(requestBody.rules?.[0]?.ruleId).toBe('BUTTON-PURPOSE-CLARITY');
+    expect(requestBody.rules?.[0]?.guidance).toContain(
       'Do not infer handler behavior',
     );
     expect(requestBody.context?.evidence?.map(({ id }) => id)).toEqual(
@@ -212,6 +218,56 @@ describe('contextual assessment scheduler integration', () => {
         validationStatus: 'valid',
       },
     ]);
+  });
+
+  it('creates one schema-v2 job and one report outcome per eligible target rule', async () => {
+    const extracted = adaptContextSnapshotV2(extractHtmlContextResultV2(html));
+    if (extracted.status !== 'ready' && extracted.status !== 'partial') {
+      throw new Error('Expected HTML context extraction to produce a target.');
+    }
+    const firstUnit = extracted.input.units[0];
+    if (!firstUnit) throw new Error('Expected one extracted target unit.');
+    const multiRuleContext: ContextAdapterResult = {
+      ...extracted,
+      input: {
+        ...extracted.input,
+        units: [{
+          ...firstUnit,
+          rules: ['BUTTON-PURPOSE-CLARITY', 'BUTTON-NAME-AMBIGUITY'],
+        }, ...extracted.input.units.slice(1)],
+      },
+    };
+    const { scheduler, getPreparedRequest } = createScheduler();
+    const execution = await runContextualAssessmentJobs(
+      multiRuleContext,
+      html,
+      filename,
+      {
+        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        scheduler,
+      },
+    );
+    const prepared = getPreparedRequest();
+    const requestBody = JSON.parse(
+      prepared?.request.messages[1]?.content ?? '{}',
+    ) as { rules?: Array<{ ruleId?: string; allowedEvidenceRefIds?: string[] }> };
+
+    expect(scheduler.run).toHaveBeenCalledTimes(1);
+    expect(prepared?.job.ruleIds).toEqual([
+      'BUTTON-PURPOSE-CLARITY',
+      'BUTTON-NAME-AMBIGUITY',
+    ]);
+    expect(requestBody.rules?.map((rule) => rule.ruleId)).toEqual(
+      prepared?.job.ruleIds,
+    );
+    expect(requestBody.rules?.every((rule) =>
+      rule.allowedEvidenceRefIds?.every((id) =>
+        prepared?.sentEvidenceRefIds.includes(id),
+      ),
+    )).toBe(true);
+    expect(execution.outcomes.map((outcome) => outcome.ruleId)).toEqual(
+      prepared?.job.ruleIds,
+    );
   });
 
   it('dispatches bounded JSX source with source-specific prompts and batch metadata', async () => {
@@ -239,7 +295,7 @@ describe('contextual assessment scheduler integration', () => {
     const requestBody = JSON.parse(
       prepared?.request.messages[1]?.content ?? '{}',
     ) as {
-      ruleGuidance?: string;
+      rules?: Array<{ ruleId?: string; guidance?: string }>;
       context?: {
         target?: {
           htmlSnippet?: string;
@@ -264,7 +320,7 @@ describe('contextual assessment scheduler integration', () => {
       sourceEvidence: { hasDynamicChildren: true },
     });
     expect(requestBody.context?.target?.htmlSnippet).toBeUndefined();
-    expect(requestBody.ruleGuidance).toBe(
+    expect(requestBody.rules?.find((rule) => rule.ruleId === 'BUTTON-PURPOSE-CLARITY')?.guidance).toBe(
       SOURCE_RULE_POLICIES['BUTTON-PURPOSE-CLARITY'].ruleGuidance,
     );
     expect(prepared?.request.messages[0]?.content).toContain(
@@ -300,7 +356,7 @@ describe('contextual assessment scheduler integration', () => {
     const requestBody = JSON.parse(
       getPreparedRequest()?.request.messages[1]?.content ?? '{}',
     ) as {
-      ruleGuidance?: string;
+      rules?: Array<{ ruleId?: string; guidance?: string }>;
       context?: {
         target?: {
           attributes?: {
@@ -328,10 +384,13 @@ describe('contextual assessment scheduler integration', () => {
         };
       };
     };
-    expect(requestBody.ruleGuidance).toContain(
+    const formRuleGuidance = requestBody.rules?.find(
+      (rule) => rule.ruleId === 'FORM-LABEL-RELEVANCE',
+    )?.guidance;
+    expect(formRuleGuidance).toContain(
       'A name attribute alone does not establish purpose',
     );
-    expect(requestBody.ruleGuidance).toContain(
+    expect(formRuleGuidance).toContain(
       'input-format constraint',
     );
     const formContext = requestBody.context?.evidence?.find(
@@ -405,7 +464,7 @@ describe('contextual assessment scheduler integration', () => {
     const requestBody = JSON.parse(
       getPreparedRequest()?.request.messages[1]?.content ?? '{}',
     ) as {
-      ruleGuidance?: string;
+      rules?: Array<{ ruleId?: string; guidance?: string }>;
       context?: {
         target?: {
           attributes?: {
@@ -431,7 +490,7 @@ describe('contextual assessment scheduler integration', () => {
         ],
       }),
     );
-    expect(requestBody.ruleGuidance).toContain(
+    expect(requestBody.rules?.find((rule) => rule.ruleId === 'FORM-LABEL-RELEVANCE')?.guidance).toContain(
       'month, time, week, email',
     );
   });
@@ -520,7 +579,7 @@ describe('contextual assessment scheduler integration', () => {
     ]);
   });
 
-  it('tries at most three distinct models when a validated assessment abstains', async () => {
+  it('does not retry a different model when a valid rule result abstains', async () => {
     enableTestModels(
       'openai/gpt-oss-20b',
       'qwen/qwen3.8-27b',
@@ -529,11 +588,7 @@ describe('contextual assessment scheduler integration', () => {
     const context = adaptContextSnapshotV2(extractHtmlContextResultV2(html));
     const modelIds: string[] = [];
     let runNumber = 0;
-    const statuses = [
-      'insufficient_context',
-      'insufficient_context',
-      'no_issue_detected',
-    ] as const;
+    const statuses = ['insufficient_context'] as const;
     const scheduler = {
       run: vi.fn(async (batches: readonly SchedulerBatchInput[]) => {
         const batch = batches[0];
@@ -551,7 +606,7 @@ describe('contextual assessment scheduler integration', () => {
         const prepared = assessment.prepare(candidate);
         const status = statuses[runNumber++];
         if (!status) {
-          throw new Error('The scheduler exceeded its three-attempt bound.');
+          throw new Error('The scheduler exceeded its one-target-job bound.');
         }
         return {
           batches: [],
@@ -568,18 +623,17 @@ describe('contextual assessment scheduler integration', () => {
             errorClass: null,
             result: {
               targetId: prepared.job.componentId,
-              ruleId: prepared.job.ruleIds[0] ?? '',
               providerId: candidate.providerId,
               modelId: candidate.modelId,
-              status,
-              explanation:
-                status === 'insufficient_context'
-                  ? 'Insufficient context: the supplied evidence is incomplete.'
-                  : 'Not violation: the available evidence indicates a clear label.',
-              evidenceRefs:
-                status === 'insufficient_context'
-                  ? []
-                  : [...prepared.sentEvidenceRefIds],
+              results: prepared.job.ruleIds.map((ruleId) => ({
+                targetId: prepared.job.componentId,
+                ruleId,
+                providerId: candidate.providerId,
+                modelId: candidate.modelId,
+                status,
+                explanation: 'Insufficient context: the supplied evidence is incomplete.',
+                evidenceRefs: [],
+              })),
             },
           }],
         } satisfies SchedulerRunResult;
@@ -592,15 +646,55 @@ describe('contextual assessment scheduler integration', () => {
       random: () => 0,
     });
 
-    expect(scheduler.run).toHaveBeenCalledTimes(3);
-    expect(modelIds).toEqual([
-      'qwen/qwen3.8-27b',
-      '@cf/zai-org/glm-4.7-flash',
-      'openai/gpt-oss-20b',
-    ]);
-    expect(execution.outcomes).toHaveLength(3);
+    expect(scheduler.run).toHaveBeenCalledTimes(1);
+    expect(modelIds).toHaveLength(1);
+    expect(execution.outcomes).toHaveLength(1);
     expect(execution.outcomes.map((item) => item.normalizedResult?.status))
       .toEqual(statuses);
+  });
+
+  it('persists eligible and withheld rule coverage with specific reasons', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'rac-multi-rule-'));
+    const ledgerPath = join(directory, 'eligibility.sqlite');
+    const ledger = new BatchLedger({ filePath: ledgerPath, environment: {} });
+    const source = '<img alt="Home icon" src="/home.svg" />';
+    const extraction = extractReactSourceTargets(source, 'HomeIcon.tsx');
+    if (extraction.status !== 'available') {
+      throw new Error('Expected static image source extraction to succeed.');
+    }
+    const context = adaptReactSourceSnapshot(extraction.snapshot);
+    const { scheduler } = createScheduler();
+
+    try {
+      await runContextualAssessmentJobs(context, source, 'HomeIcon.tsx', {
+        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        scheduler,
+        ledger,
+        sourceKind: 'react-source-file',
+      });
+
+      const database = new DatabaseSync(ledgerPath, { readOnly: true });
+      const rows = database.prepare(`
+        SELECT rule_id, status, reason FROM target_rule_eligibility
+        ORDER BY rule_id;
+      `).all();
+      database.close();
+      expect(rows).toEqual(expect.arrayContaining([
+        {
+          rule_id: 'IMG-ALT-REDUNDANCY',
+          status: 'eligible',
+          reason: null,
+        },
+        expect.objectContaining({
+          rule_id: 'IMG-ALT-RELEVANCE',
+          status: 'skipped',
+          reason: expect.stringContaining('[IMAGE]'),
+        }),
+      ]));
+    } finally {
+      ledger.close();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('reports failed scheduler jobs without turning them into findings', async () => {

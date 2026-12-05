@@ -954,8 +954,8 @@ export class BoundedAssessmentScheduler {
     model: EligibleModelCandidate,
     prepared: PreparedAssessment,
   ): string | null {
-    if (prepared.job.ruleIds.length !== 1) {
-      return 'Each assessment job must target exactly one rule.';
+    if (prepared.job.ruleIds.length === 0) {
+      return 'Each assessment job must target at least one rule.';
     }
     if (!areSameReferenceSet(prepared.sentEvidenceRefIds, prepared.job.evidenceRefIds)) {
       return 'The job evidence references must exactly match the dispatched context.';

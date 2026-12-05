@@ -38,7 +38,7 @@ export interface AssessmentValidationContext {
   allowedEvidenceRefIds: ReadonlySet<string>;
 }
 
-const SUPPORTED_SCHEMA_VERSIONS = new Set(['schema-v1']);
+const SUPPORTED_SCHEMA_VERSIONS = new Set(['schema-v1', 'schema-v2']);
 const ALLOWED_FIELDS = new Set([
   'targetId',
   'ruleId',
@@ -136,6 +136,9 @@ export function validateAssessment(
   value: unknown,
   context: AssessmentValidationContext,
 ): JsonValue {
+  if (context.schemaVersion === 'schema-v2') {
+    return validateMultiRuleAssessment(value, context);
+  }
   if (!SUPPORTED_SCHEMA_VERSIONS.has(context.schemaVersion)) {
     throw new AssessmentValidationError(
       'unsupported_schema',
@@ -233,11 +236,21 @@ export function validateMultiRuleAssessment(
       'The multi-rule assessment schema version is not supported.',
     );
   }
-  if (!isRecord(value) ||
-      typeof value.targetId !== 'string' ||
-      !Array.isArray(value.results) ||
-      typeof value.providerId !== 'string' ||
-      typeof value.modelId !== 'string') {
+  if (!isRecord(value)) {
+    failSchema('The multi-rule assessment response has missing or unsupported fields.');
+  }
+  const rootKeys = Object.keys(value);
+  if (
+    rootKeys.some((key) => !['targetId', 'providerId', 'modelId', 'results'].includes(key)) ||
+    !['targetId', 'providerId', 'modelId', 'results'].every((key) =>
+      Object.hasOwn(value, key),
+    ) ||
+    typeof value.targetId !== 'string' ||
+    typeof value.providerId !== 'string' ||
+    typeof value.modelId !== 'string' ||
+    !Array.isArray(value.results) ||
+    value.results.length === 0
+  ) {
     failSchema('The multi-rule assessment response has missing or unsupported fields.');
   }
   if (value.targetId !== context.targetId ||
@@ -263,7 +276,12 @@ export function validateMultiRuleAssessment(
         typeof result.explanation !== 'string' ||
         !Array.isArray(result.evidenceRefs) ||
         typeof result.providerId !== 'string' ||
-        typeof result.modelId !== 'string') {
+        typeof result.modelId !== 'string' ||
+        (result.confidence !== undefined &&
+          (typeof result.confidence !== 'number' ||
+            !Number.isFinite(result.confidence) ||
+            result.confidence < 0 ||
+            result.confidence > 1))) {
       failSchema('A multi-rule result contains fields of the wrong type.');
     }
     if (submittedRuleIds.has(result.ruleId)) {

@@ -92,7 +92,7 @@ describe('shared assessment normalization and validation', () => {
 
   it('rejects unsupported schema versions', () => {
     expectFailure(
-      () => validateAssessment(assessment(), { ...context, schemaVersion: 'schema-v2' }),
+      () => validateAssessment(assessment(), { ...context, schemaVersion: 'schema-v3' }),
       'unsupported_schema',
     );
   });
@@ -206,6 +206,7 @@ describe('shared assessment normalization and validation', () => {
       ],
     };
     expect(validateMultiRuleAssessment(valid, multiContext)).toEqual(valid);
+    expect(validateAssessment(valid, multiContext)).toEqual(valid);
 
     expectFailure(
       () => validateMultiRuleAssessment({
@@ -220,6 +221,31 @@ describe('shared assessment normalization and validation', () => {
         results: [...valid.results, valid.results[0]],
       }, multiContext),
       'semantic_invalid',
+    );
+    expectFailure(
+      () => validateMultiRuleAssessment({ ...valid, extra: true }, multiContext),
+      'schema_invalid',
+    );
+    expectFailure(
+      () => validateMultiRuleAssessment({
+        ...valid,
+        results: [{ ...valid.results[0], unexpected: true }, valid.results[1]],
+      }, multiContext),
+      'schema_invalid',
+    );
+    expectFailure(
+      () => validateMultiRuleAssessment({
+        ...valid,
+        results: [{ ...valid.results[0], confidence: 1.2 }, valid.results[1]],
+      }, multiContext),
+      'schema_invalid',
+    );
+    expectFailure(
+      () => parseAssessmentResponse(JSON.stringify({
+        ...valid,
+        results: [{ ...valid.results[0], explanation: 'x'.repeat(MAX_ASSESSMENT_RESPONSE_BYTES) }],
+      })),
+      'output_too_large',
     );
   });
 });

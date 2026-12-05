@@ -194,17 +194,18 @@ Conceptual job fields:
 
 ```text
 job_id, batch_id, idempotency_key, provider_id, model_id,
-target_id, rule_id, context_hash, evidence_ref_ids, request_payload_hash,
+target_id, sorted_rule_ids, context_hash, evidence_ref_ids, request_payload_hash,
 prompt_version, schema_version, status, created_at, started_at, completed_at
 ```
 
-Each contextual job evaluates one assigned model, one target, and one rule. Its result has
-`rule_id`, `target_id`, one allowed assessment status, a short explanation,
-evidence references, optional model-reported confidence, and the producing
-provider/model. This intentionally yields more small requests than a multi-rule
-bundle; the preflight count and queue limits must make that volume visible
-before execution. Rule assignment must not invent checks: initially it is
-limited to active, reviewed rules and their available evidence.
+Each contextual job evaluates one assigned model and one target against its
+submitted rule set. The schema-v2 response includes the matching target,
+provider, and model IDs plus exactly one result per submitted rule. Each
+individual result has its rule ID, allowed assessment status, short
+explanation, evidence references, and producing provider/model. The backend
+rejects the entire response if any result is missing, duplicated, unexpected,
+or otherwise invalid. Rule assignment must not invent checks: it is limited to
+eligible rules and their available evidence.
 
 ## 4. Persistence and schema
 
@@ -302,7 +303,7 @@ Compute a versioned SHA-256 key from canonical serialization of:
 project_id
 snapshot_content_hash + extraction_version
 provider_id + exact_model_id
-target_id + sorted rule_id set (one rule in the initial job contract)
+target_id + sorted submitted rule_id set
 context_hash + canonical evidence-reference IDs
 request_payload_hash
 prompt_version + schema_version
@@ -395,13 +396,16 @@ deciding whether to schedule another.
 ### Prompt 10 scheduler implementation status
 
 `backend/src/ai/scheduler.ts` implements the bounded orchestration contract,
-but `backend/src/services/contextualAssessmentScheduler.ts` now connects it
+and `backend/src/services/contextualAssessmentScheduler.ts` connects it
 to `POST /api/analyze` after IBM completes. Execution is disabled unless the
 server environment explicitly sets `RAC_CONTEXTUAL_AI_ENABLED=true`. Jobs use
 the bounded adapted target/evidence context, stable content hashes, and the
-existing persistent ledger. The scheduler requires exactly one rule per job
-and derives `requestPayloadHash` from canonical request messages, model,
-output cap, and response format/schema. It rejects requests that exceed the
+existing persistent ledger. Each job contains one target and its eligible
+rules; schema-v2 validation requires exactly one valid result per submitted
+rule. Individual rule outcomes are mapped back to the existing per-rule
+advisory report, while withheld rules remain separate coverage data.
+The scheduler derives `requestPayloadHash` from canonical request messages,
+model, output cap, and response format/schema. It rejects requests that exceed the
 verified context/input or application output cap before creating a job. The
 default limits are six total requests, three per provider, and one per model,
 with round-robin batch dispatch, a 300-job queue cap, a 120-second

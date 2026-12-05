@@ -481,6 +481,12 @@ export type AdapterUnitCompleteness =
       omittedEvidenceCount: number;
     };
 
+export interface TargetRuleEligibility {
+    ruleId: string;
+    status: 'eligible' | 'skipped';
+    reason?: string;
+}
+
 export interface TargetContextInputUnit {
   focal: EvaluationTarget;
   associatedEvidence: AssociatedTargetEvidence[];
@@ -490,6 +496,8 @@ export interface TargetContextInputUnit {
   ruleId?: string;
   /** Explicit rule IDs if pre-assigned. */
   rules?: string[];
+  /** Per-target eligibility, including explicit reasons for withheld rules. */
+  ruleEligibility?: TargetRuleEligibility[];
   /** Exact source location for source-based targets (React JSX/TSX). */
   sourceLocation?: {
     file: string;

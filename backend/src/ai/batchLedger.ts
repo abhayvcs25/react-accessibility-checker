@@ -168,6 +168,23 @@ export interface TargetRuleResultInput {
   schemaVersion: string;
 }
 
+export type TargetAssessmentStatus =
+  | 'potential_issue'
+  | 'no_issue_detected'
+  | 'insufficient_context'
+  | 'cannot_be_assessed';
+
+export function deriveTargetAssessmentStatus(
+  statuses: readonly TargetRuleResultInput['status'][],
+): TargetAssessmentStatus {
+  if (statuses.length === 0) return 'cannot_be_assessed';
+  if (statuses.includes('potential_issue')) return 'potential_issue';
+  if (statuses.every((status) => status === 'no_issue_detected')) {
+    return 'no_issue_detected';
+  }
+  return 'insufficient_context';
+}
+
 export interface RegisterModelInput {
   modelId: string;
   providerId: AiProviderId;
@@ -1527,7 +1544,8 @@ export class BatchLedger {
     this.transaction(() => {
       const job = this.database
         .prepare(
-          `SELECT target_id, status, active_attempt_id, fencing_token
+          `SELECT target_id, status, active_attempt_id, fencing_token,
+                  provider_id, model_id
            FROM ai_target_jobs WHERE ai_job_id = ?;`,
         )
         .get(aiJobId) as DatabaseRow | undefined;
@@ -1541,10 +1559,21 @@ export class BatchLedger {
         throw new Error('The AI target job has no active assignment.');
       }
       const eligibleRows = this.database.prepare(`
-        SELECT rule_id FROM target_rule_eligibility
+        SELECT rule_id, evidence_ref_ids_json FROM target_rule_eligibility
         WHERE target_id = ? AND status = 'eligible';
       `).all(toText(job.target_id)) as DatabaseRow[];
-      const eligibleRuleIds = new Set(eligibleRows.map((row) => toText(row.rule_id)));
+      const eligibleEvidenceByRule = new Map<string, ReadonlySet<string>>();
+      for (const row of eligibleRows) {
+        const parsed = JSON.parse(toText(row.evidence_ref_ids_json)) as unknown;
+        if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
+          throw new Error('Stored rule evidence references are invalid.');
+        }
+        eligibleEvidenceByRule.set(
+          toText(row.rule_id),
+          new Set(parsed as string[]),
+        );
+      }
+      const eligibleRuleIds = new Set(eligibleEvidenceByRule.keys());
       const submittedRuleIds = new Set<string>();
 
       for (const result of results) {
@@ -1553,11 +1582,40 @@ export class BatchLedger {
         if (result.fencingToken !== activeFencingToken) throw new Error('The result fencing token is stale or invalid.');
         if (result.targetId !== toText(job.target_id)) throw new Error('The result target does not match the AI job.');
         if (!eligibleRuleIds.has(result.ruleId)) throw new Error('The result rule is not eligible for this target.');
+        if (result.providerId !== toText(job.provider_id) ||
+            result.modelId !== toText(job.model_id)) {
+          throw new Error('The result provider and model must match the target assignment.');
+        }
         if (submittedRuleIds.has(result.ruleId)) throw new Error('Duplicate target-rule results are not allowed.');
         submittedRuleIds.add(result.ruleId);
+        const explanation = requiredText(result.explanation, 'explanation');
+        const requiredPrefix = result.status === 'potential_issue'
+          ? 'Violation:'
+          : result.status === 'no_issue_detected'
+            ? 'Not violation:'
+            : result.status === 'insufficient_context'
+              ? 'Insufficient context:'
+              : undefined;
+        if (!requiredPrefix || !explanation.startsWith(requiredPrefix) ||
+            explanation.length > 2_000) {
+          throw new Error('The target-rule result has an invalid status or explanation.');
+        }
         if (result.confidence !== undefined && result.confidence !== null &&
             (!Number.isFinite(result.confidence) || result.confidence < 0 || result.confidence > 1)) {
           throw new RangeError('confidence must be between 0 and 1.');
+        }
+        const allowedEvidence = eligibleEvidenceByRule.get(result.ruleId);
+        if (!allowedEvidence) throw new Error('The eligible rule has no evidence contract.');
+        const evidenceIds = result.evidenceRefIds.map((id: string) =>
+          requiredText(id, 'evidenceRefId'),
+        );
+        if (new Set(evidenceIds).size !== evidenceIds.length ||
+            evidenceIds.some((id: string) => !allowedEvidence.has(id)) ||
+            (result.status !== 'insufficient_context' && evidenceIds.length === 0)) {
+          throw new Error('The target-rule result contains invalid evidence references.');
+        }
+        if (result.schemaVersion !== 'schema-v2') {
+          throw new Error('Multi-rule target results must use schema-v2.');
         }
       }
       if (submittedRuleIds.size !== eligibleRuleIds.size ||
@@ -1565,9 +1623,7 @@ export class BatchLedger {
         throw new Error('The result set must include every eligible rule exactly once.');
       }
       for (const result of results) {
-        const evidenceRefIds = [...new Set(
-          result.evidenceRefIds.map((id: string) => requiredText(id, 'evidenceRefId')),
-        )].sort();
+        const evidenceRefIds = [...result.evidenceRefIds].sort();
         const resultId = randomUUID();
         this.database.prepare(`
           INSERT INTO target_rule_results (
@@ -1607,6 +1663,27 @@ export class BatchLedger {
 
   submitTargetRuleResult(result: TargetRuleResultInput): void {
     this.submitTargetRuleResults([result]);
+  }
+
+  getTargetAssessmentStatus(aiJobId: string): TargetAssessmentStatus | null {
+    requiredText(aiJobId, 'aiJobId');
+    const job = this.database.prepare(`
+      SELECT status FROM ai_target_jobs WHERE ai_job_id = ?;
+    `).get(aiJobId) as DatabaseRow | undefined;
+    if (!job) throw new Error('The AI target job was not found.');
+    const rows = this.database.prepare(`
+      SELECT status FROM target_rule_results WHERE ai_job_id = ?;
+    `).all(aiJobId) as DatabaseRow[];
+    if (rows.length === 0) {
+      return ['succeeded', 'partial', 'cannot_be_assessed', 'failed'].includes(
+        toText(job.status),
+      )
+        ? 'cannot_be_assessed'
+        : null;
+    }
+    return deriveTargetAssessmentStatus(
+      rows.map((row) => toText(row.status) as TargetRuleResultInput['status']),
+    );
   }
 
   completeAiTargetJob(

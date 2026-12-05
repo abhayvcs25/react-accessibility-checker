@@ -41,7 +41,7 @@ describe('React source rule coverage policy', () => {
       const units = adapted.status === 'ready' || adapted.status === 'partial'
         ? adapted.input.units
         : [];
-      const dispatched = units.some((unit) => unit.ruleId === ruleId);
+      const dispatched = units.some((unit) => unit.rules?.includes(ruleId) ?? unit.ruleId === ruleId);
       expect(dispatched, ruleId).toBe(SOURCE_RULE_POLICIES[ruleId].assessableFromSingleFile);
     }
   });

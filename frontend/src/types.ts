@@ -160,6 +160,8 @@ export type SourceRuleCoverage = {
   assessableFromSingleFile: boolean
   applicableTargetCount: number
   scheduledUnitCount: number
+  withheldTargetCount: number
+  withheldReasons: string[]
   unavailablePrerequisites: string[]
 }
 
