@@ -3,6 +3,11 @@ import type { Request, Response, NextFunction } from 'express';
 import { Router } from 'express';
 import type { QueueRuntime, StubQueueKind } from '../runtime/queueRuntime.js';
 import { BatchLedger } from '../ai/batchLedger.js';
+import {
+  parseAssessmentResponse,
+  validateAssessment,
+  type JsonValue,
+} from '../ai/assessmentValidation.js';
 
 function routeParam(value: string | string[] | undefined): string | undefined {
   return typeof value === 'string' ? value : undefined;
@@ -157,6 +162,316 @@ export function createInternalRuntimeRouter(
       next(error);
     }
   });
+
+  router.get(
+    '/api/internal/ai/enqueue',
+    authenticate,
+    (_req, res) => {
+      res.status(405).json({ error: 'Use POST for AI target enqueue.' });
+    },
+  );
+
+  router.post(
+    '/api/internal/ai/enqueue',
+    authenticate,
+    async (req, res, next) => {
+      if (!runtime) {
+        res.status(409).json({ error: 'Distributed runtime is disabled.' });
+        return;
+      }
+      const {
+        aiJobId,
+        analysisId,
+        targetId,
+        providerId,
+        modelId,
+        ruleIds,
+        requestPayload,
+      } = req.body ?? {};
+      if (
+        typeof aiJobId !== 'string' ||
+        typeof analysisId !== 'string' ||
+        typeof targetId !== 'string' ||
+        typeof providerId !== 'string' ||
+        typeof modelId !== 'string' ||
+        !Array.isArray(ruleIds) ||
+        !ruleIds.every((ruleId) => typeof ruleId === 'string')
+      ) {
+        res.status(400).json({ error: 'Invalid AI target enqueue request.' });
+        return;
+      }
+      try {
+        ledger.createAnalysis({
+          analysisId,
+          projectId: analysisId,
+          mode: 'distributed',
+          targetCeiling: 100,
+        });
+        ledger.createAiTargetJob({
+          aiJobId,
+          analysisId,
+          targetId,
+          ruleIds,
+          providerId: providerId as never,
+          modelId: modelId as never,
+          requestPayload: requestPayload as JsonValue,
+        });
+        const attemptId = randomUUID();
+        const fencingToken = randomUUID();
+        ledger.claimAiTargetJob(
+          aiJobId,
+          'central-dispatch',
+          attemptId,
+          fencingToken,
+          providerId as never,
+          modelId as never,
+        );
+        await runtime.enqueueAiTarget?.({
+          kind: 'ai',
+          aiJobId,
+          analysisId,
+          targetId,
+          attemptId,
+          fencingToken,
+          providerId,
+          modelId,
+        });
+        res.status(202).json({ aiJobId, attemptId, accepted: true });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/api/internal/work/ai-target/:jobId',
+    authenticate,
+    (req, res) => {
+      const jobId = routeParam(req.params.jobId);
+      const {
+        workerInstanceId,
+        attemptId,
+        fencingToken,
+        providerId,
+        modelId,
+      } = req.body ?? {};
+      if (
+        !jobId ||
+        typeof workerInstanceId !== 'string' ||
+        typeof attemptId !== 'string' ||
+        typeof fencingToken !== 'string' ||
+        typeof providerId !== 'string' ||
+        typeof modelId !== 'string'
+      ) {
+        res.status(400).json({ error: 'Invalid AI target work assignment.' });
+        return;
+      }
+      const payload = ledger.getAiTargetJobPayload(jobId);
+      if (!payload) {
+        res.status(404).json({ error: 'AI target job was not found.' });
+        return;
+      }
+      if (
+        payload.status !== 'in_progress' &&
+        payload.status !== 'queued'
+      ) {
+        res.status(409).json({ error: 'AI target job is not claimable.' });
+        return;
+      }
+      try {
+        ledger.claimAiTargetJob(
+          jobId,
+          workerInstanceId,
+          attemptId,
+          fencingToken,
+          providerId as never,
+          modelId as never,
+        );
+      } catch (error) {
+        res.status(409).json({
+          error: error instanceof Error ? error.message : 'AI target claim failed.',
+        });
+        return;
+      }
+      if (!payload.requestPayload) {
+        res.status(409).json({ error: 'AI target request payload is unavailable.' });
+        return;
+      }
+      res.status(200).json({
+        aiJobId: payload.aiJobId,
+        targetId: payload.targetId,
+        providerId,
+        modelId,
+        request: payload.requestPayload,
+        ruleIds: payload.ruleIds,
+        evidenceRefIds: payload.evidenceRefIds,
+        fencingToken,
+      });
+    },
+  );
+
+  router.post(
+    '/api/internal/results/ai-target/:jobId',
+    authenticate,
+    (req, res) => {
+      const jobId = routeParam(req.params.jobId);
+      const {
+        workerInstanceId,
+        attemptId,
+        fencingToken,
+        providerId,
+        modelId,
+        completion,
+        error,
+      } = req.body ?? {};
+      if (
+        !jobId ||
+        typeof workerInstanceId !== 'string' ||
+        typeof attemptId !== 'string' ||
+        typeof fencingToken !== 'string' ||
+        typeof providerId !== 'string' ||
+        typeof modelId !== 'string'
+      ) {
+        res.status(400).json({ error: 'Invalid AI target result.' });
+        return;
+      }
+      if (ledger.hasWorkerEvent(jobId, 'ai_result_accepted', fencingToken)) {
+        res.status(409).json({ error: 'Duplicate or late AI target result.' });
+        return;
+      }
+      const payload = ledger.getAiTargetJobPayload(jobId);
+      if (!payload ||
+          payload.activeAttemptId !== attemptId ||
+          payload.fencingToken !== fencingToken ||
+          payload.providerId !== providerId ||
+          payload.modelId !== modelId) {
+        res.status(409).json({ error: 'AI target result is stale or invalid.' });
+        return;
+      }
+      try {
+        if (!completion) {
+          ledger.completeAiTargetJob(
+            jobId,
+            attemptId,
+            fencingToken,
+            'failed',
+          );
+        } else if (
+          typeof completion !== 'object' ||
+          completion.status !== 'complete' ||
+          typeof completion.text !== 'string'
+        ) {
+          ledger.completeAiTargetJob(
+            jobId,
+            attemptId,
+            fencingToken,
+            'failed',
+          );
+        } else {
+          const parsed = parseAssessmentResponse(completion.text);
+          const normalized = validateAssessment(parsed, {
+            targetId: payload.targetId,
+            providerId,
+            modelId,
+            schemaVersion: 'schema-v2',
+            allowedRuleIds: new Set(payload.ruleIds),
+            allowedEvidenceRefIds: new Set(payload.evidenceRefIds),
+          });
+          if (
+            typeof normalized !== 'object' ||
+            normalized === null ||
+            !Array.isArray((normalized as Record<string, unknown>).results)
+          ) {
+            throw new Error('Validated AI response has no result set.');
+          }
+          const results = ((normalized as Record<string, unknown>).results as Array<Record<string, unknown>>)
+            .map((item) => ({
+              aiJobId: jobId,
+              attemptId,
+              fencingToken,
+              targetId: payload.targetId,
+              ruleId: item.ruleId as string,
+              status: item.status as 'potential_issue' | 'no_issue_detected' | 'insufficient_context',
+              explanation: item.explanation as string,
+              evidenceRefIds: item.evidenceRefs as string[],
+              ...(typeof item.confidence === 'number' ? { confidence: item.confidence } : {}),
+              providerId: providerId as never,
+              modelId: modelId as never,
+              schemaVersion: 'schema-v2',
+            }));
+          ledger.submitTargetRuleResults(results);
+        }
+        ledger.recordWorkerEvent({
+          eventId: randomUUID(),
+          workerInstanceId,
+          workerType: 'ai',
+          jobId,
+          eventType: 'ai_result_accepted',
+          fencingToken,
+          payload: {
+            attemptId,
+            status: completion?.status ?? 'failed',
+            error: typeof error === 'object' ? error : null,
+          },
+        });
+        res.status(200).json({ accepted: true, duplicate: false });
+      } catch (resultError) {
+        res.status(409).json({
+          error: resultError instanceof Error
+            ? resultError.message
+            : 'AI target result persistence failed.',
+        });
+      }
+    },
+  );
+
+  router.post(
+    '/api/internal/ai/failover/:jobId',
+    authenticate,
+    async (req, res, next) => {
+      if (!runtime) {
+        res.status(409).json({ error: 'Distributed runtime is disabled.' });
+        return;
+      }
+      const jobId = routeParam(req.params.jobId);
+      const { providerId, modelId } = req.body ?? {};
+      if (
+        !jobId ||
+        typeof providerId !== 'string' ||
+        typeof modelId !== 'string'
+      ) {
+        res.status(400).json({ error: 'Invalid AI target failover request.' });
+        return;
+      }
+      try {
+        ledger.failoverAiTargetJob(jobId, providerId as never, modelId as never);
+        const attemptId = randomUUID();
+        const fencingToken = randomUUID();
+        ledger.claimAiTargetJob(
+          jobId,
+          'central-failover',
+          attemptId,
+          fencingToken,
+          providerId as never,
+          modelId as never,
+        );
+        const payload = ledger.getAiTargetJobPayload(jobId);
+        await runtime.enqueueAiTarget?.({
+          kind: 'ai',
+          aiJobId: jobId,
+          analysisId: payload?.analysisId ?? '',
+          targetId: payload?.targetId ?? '',
+          attemptId,
+          fencingToken,
+          providerId,
+          modelId,
+        });
+        res.status(202).json({ aiJobId: jobId, attemptId, accepted: true });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.get(
     '/api/internal/work/:kind/:jobId',

@@ -4,7 +4,7 @@ import {
   requireDistributedRuntimeConfig,
   getAssessmentMode,
 } from './assessmentMode.js';
-import { runIbmArtifactWorker, runStubWorker } from './queueRuntime.js';
+import { runIbmArtifactWorker, runAiTargetWorker, runStubWorker } from './queueRuntime.js';
 import { parseWorkerModelCapabilities } from '../ai/providerRegistry.js';
 
 const kind = (process.env.WORKER_KIND ?? '').trim();
@@ -49,7 +49,7 @@ const worker = kind === 'ibm'
       concurrency,
       aiModelCapabilities,
     })
-  : await runStubWorker({
+  : await runAiTargetWorker({
       redisUrl,
       kind,
       backendUrl,

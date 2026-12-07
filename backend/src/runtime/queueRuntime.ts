@@ -3,6 +3,40 @@ import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
 import { Redis as IORedis } from 'ioredis';
 import logger from '../logger.js';
 import { runBareIbmScan } from '../services/checker.js';
+import { createProviderRegistry } from '../ai/providerRegistry.js';
+import type { CandidateModelId } from '../ai/config.js';
+import type { ProviderRequest } from '../ai/contracts.js';
+
+export class SharedAiRedisQuota {
+  private readonly connection: IORedis;
+
+  constructor(redisUrl: string) {
+    this.connection = new IORedis(redisUrl, {
+      maxRetriesPerRequest: 1,
+      enableReadyCheck: true,
+    });
+  }
+
+  async reserve(providerId: string, modelId: string, ttlMs = 120_000): Promise<boolean> {
+    const key = `rac:ai:active:${providerId}:${modelId}`;
+    const result = await this.connection.set(
+      key,
+      '1',
+      'PX',
+      ttlMs,
+      'NX',
+    );
+    return result === 'OK';
+  }
+
+  async release(providerId: string, modelId: string): Promise<void> {
+    await this.connection.del(`rac:ai:active:${providerId}:${modelId}`);
+  }
+
+  async close(): Promise<void> {
+    await this.connection.quit();
+  }
+}
 
 export type StubQueueKind = 'ibm' | 'ai';
 
@@ -22,13 +56,26 @@ export interface IbmArtifactPayload {
   fencingToken: string;
 }
 
+export interface AiTargetPayload {
+  kind: 'ai';
+  aiJobId: string;
+  analysisId: string;
+  targetId: string;
+  attemptId: string;
+  fencingToken: string;
+  providerId: string;
+  modelId: string;
+}
+
 export interface QueueRuntime {
   ibmQueue: Queue<StubQueuePayload>;
   ibmArtifactQueue: Queue<IbmArtifactPayload>;
   aiQueue: Queue<StubQueuePayload>;
+  aiTargetQueue?: Queue<AiTargetPayload>;
   close(): Promise<void>;
   enqueueStub(kind: StubQueueKind): Promise<{ jobId: string }>;
   enqueueIbmArtifact(payload: IbmArtifactPayload): Promise<{ jobId: string }>;
+  enqueueAiTarget(payload: AiTargetPayload): Promise<{ jobId: string }>;
 }
 
 export async function verifyRedisConnection(redisUrl: string): Promise<void> {
@@ -59,6 +106,9 @@ export function createQueueRuntime(redisUrl: string): QueueRuntime {
   const ibmArtifactQueue = new Queue<IbmArtifactPayload>('rac-ibm-artifacts', {
     connection: queueConnection,
   });
+  const aiTargetQueue = new Queue<AiTargetPayload>('rac-ai-targets', {
+    connection: queueConnection,
+  });
 
   const enqueueStub = async (kind: StubQueueKind) => {
     const queue = kind === 'ibm' ? ibmQueue : aiQueue;
@@ -85,6 +135,7 @@ export function createQueueRuntime(redisUrl: string): QueueRuntime {
     ibmQueue,
     aiQueue,
     ibmArtifactQueue,
+    aiTargetQueue,
     enqueueStub,
     async enqueueIbmArtifact(payload) {
       await ibmArtifactQueue.add(
@@ -99,11 +150,25 @@ export function createQueueRuntime(redisUrl: string): QueueRuntime {
       );
       return { jobId: payload.ibmJobId };
     },
+    async enqueueAiTarget(payload) {
+      await aiTargetQueue.add(
+        'ai-target',
+        payload,
+        {
+          jobId: payload.attemptId,
+          removeOnComplete: 100,
+          removeOnFail: 100,
+          attempts: 1,
+        },
+      );
+      return { jobId: payload.attemptId };
+    },
     async close() {
       await Promise.all([
         ibmQueue.close(),
         aiQueue.close(),
         ibmArtifactQueue.close(),
+        aiTargetQueue.close(),
       ]);
       await connection.quit();
     },
@@ -117,7 +182,7 @@ export interface WorkerRuntimeOptions {
   internalToken: string;
   workerInstanceId: string;
   concurrency?: number;
-  aiModelCapabilities?: readonly string[];
+  aiModelCapabilities?: readonly CandidateModelId[];
 }
 
 export async function runStubWorker(options: WorkerRuntimeOptions): Promise<Worker> {
@@ -189,6 +254,146 @@ export async function runStubWorker(options: WorkerRuntimeOptions): Promise<Work
     );
   });
 
+  return worker;
+}
+
+export async function runAiTargetWorker(
+  options: WorkerRuntimeOptions,
+): Promise<Worker<AiTargetPayload>> {
+  const registry = createProviderRegistry();
+  const worker = new Worker<AiTargetPayload>(
+    'rac-ai-targets',
+    async (job: Job<AiTargetPayload>) => {
+      const payload = job.data;
+      if (
+        payload.kind !== 'ai' ||
+        typeof payload.aiJobId !== 'string' ||
+        typeof payload.attemptId !== 'string' ||
+        typeof payload.fencingToken !== 'string' ||
+        typeof payload.modelId !== 'string'
+      ) {
+        throw new Error('Invalid AI target queue payload.');
+      }
+      if (!options.aiModelCapabilities?.includes(payload.modelId as CandidateModelId)) {
+        throw new Error(`This AI worker cannot route model ${payload.modelId}.`);
+      }
+
+      const headers = {
+        authorization: `Bearer ${options.internalToken}`,
+        'content-type': 'application/json',
+      };
+      const workResponse = await fetch(
+        `${options.backendUrl}/api/internal/work/ai-target/${encodeURIComponent(payload.aiJobId)}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            workerInstanceId: options.workerInstanceId,
+            attemptId: payload.attemptId,
+            fencingToken: payload.fencingToken,
+            providerId: payload.providerId,
+            modelId: payload.modelId,
+          }),
+        },
+      );
+      if (!workResponse.ok) {
+        throw new Error(`AI target fetch failed with HTTP ${workResponse.status}.`);
+      }
+      const work = await workResponse.json() as {
+        request: ProviderRequest;
+        providerId: string;
+        modelId: string;
+      };
+      registry.assertWorkerAssignment(
+        work.modelId as CandidateModelId,
+        options.aiModelCapabilities ?? [],
+      );
+      const modelStatus = registry.getModelStatus(work.modelId as CandidateModelId);
+      if (modelStatus.status !== 'ready') {
+        throw new Error(`Model ${work.modelId} is not runnable: ${modelStatus.reason}`);
+      }
+      const adapter = registry.getAdapter(modelStatus.model.providerId);
+      if (!adapter) {
+        throw new Error(`No adapter is configured for ${modelStatus.model.providerId}.`);
+      }
+      const quota = new SharedAiRedisQuota(options.redisUrl);
+      if (!(await quota.reserve(work.providerId, work.modelId))) {
+        await quota.close();
+        throw new Error(`Shared AI quota lease is already active for ${work.modelId}.`);
+      }
+
+      try {
+        const completion = await adapter.complete(work.request);
+        const submission = await fetch(
+          `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              workerInstanceId: options.workerInstanceId,
+              attemptId: payload.attemptId,
+              fencingToken: payload.fencingToken,
+              providerId: work.providerId,
+              modelId: work.modelId,
+              completion,
+            }),
+          },
+        );
+        if (!submission.ok) {
+          throw new Error(`AI target result submission failed with HTTP ${submission.status}.`);
+        }
+        await quota.release(work.providerId, work.modelId);
+        await quota.close();
+        return { accepted: true };
+      } catch (error) {
+        const submission = await fetch(
+          `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              workerInstanceId: options.workerInstanceId,
+              attemptId: payload.attemptId,
+              fencingToken: payload.fencingToken,
+              providerId: payload.providerId,
+              modelId: payload.modelId,
+              error: error instanceof Error
+                ? { name: error.name, message: error.message }
+                : { name: 'Error', message: 'AI provider request failed.' },
+            }),
+          },
+        );
+        if (!submission.ok) {
+          throw new Error(`AI target failure submission failed with HTTP ${submission.status}.`);
+        }
+        await quota.release(payload.providerId, payload.modelId);
+        await quota.close();
+        throw error;
+      }
+    },
+    {
+      connection: new IORedis(options.redisUrl, {
+        maxRetriesPerRequest: null,
+        enableReadyCheck: true,
+      }) as unknown as ConnectionOptions,
+      concurrency: options.concurrency ?? 1,
+      lockDuration: 120_000,
+      stalledInterval: 30_000,
+      maxStalledCount: 1,
+    },
+  );
+  worker.on('ready', () => {
+    logger.info(
+      { workerInstanceId: options.workerInstanceId, kind: 'ai' },
+      'AI target worker ready',
+    );
+  });
+  worker.on('failed', (job, error) => {
+    logger.error(
+      { workerInstanceId: options.workerInstanceId, jobId: job?.id },
+      `AI target worker job failed: ${error.message}`,
+    );
+  });
   return worker;
 }
 

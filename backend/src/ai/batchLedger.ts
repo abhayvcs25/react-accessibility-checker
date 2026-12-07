@@ -151,6 +151,7 @@ export interface CreateAiTargetJobInput {
   ruleIds: readonly string[];
   providerId?: AiProviderId;
   modelId?: CandidateModelId;
+  requestPayload?: JsonValue;
 }
 
 export interface TargetRuleResultInput {
@@ -610,6 +611,8 @@ export class BatchLedger {
         for (const [table, column, declaration] of [
           ['ibm_artifact_jobs', 'summary_json', 'TEXT'],
           ['ibm_artifact_jobs', 'finding_count', 'INTEGER NOT NULL DEFAULT 0'],
+          ['ai_target_jobs', 'request_payload_json', 'TEXT'],
+          ['ai_target_jobs', 'attempt_models_json', 'TEXT NOT NULL DEFAULT \'[]\''],
         ] as const) {
           const tableExists = this.database
             .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?;")
@@ -744,6 +747,8 @@ export class BatchLedger {
           provider_id TEXT,
           fencing_token TEXT,
           lease_expires_at INTEGER,
+          request_payload_json TEXT,
+          attempt_models_json TEXT NOT NULL DEFAULT '[]',
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
           completed_at INTEGER,
@@ -1451,8 +1456,8 @@ export class BatchLedger {
       this.database.prepare(`
         INSERT INTO ai_target_jobs (
           ai_job_id, analysis_id, target_id, status, attempt_count,
-          model_id, provider_id, created_at, updated_at
-        ) VALUES (?, ?, ?, 'queued', 0, ?, ?, ?, ?)
+          model_id, provider_id, request_payload_json, created_at, updated_at
+        ) VALUES (?, ?, ?, 'queued', 0, ?, ?, ?, ?, ?)
         ON CONFLICT(analysis_id, target_id) DO NOTHING;
       `).run(
         input.aiJobId,
@@ -1460,6 +1465,7 @@ export class BatchLedger {
         input.targetId,
         input.modelId ?? null,
         input.providerId ?? null,
+        input.requestPayload ? serializeCanonical(input.requestPayload) : null,
         now,
         now,
       );
@@ -1496,7 +1502,7 @@ export class BatchLedger {
     const now = Date.now();
     this.transaction(() => {
       const row = this.database
-        .prepare('SELECT status, attempt_count, active_attempt_id, fencing_token FROM ai_target_jobs WHERE ai_job_id = ?;')
+        .prepare('SELECT status, attempt_count, active_attempt_id, fencing_token, attempt_models_json FROM ai_target_jobs WHERE ai_job_id = ?;')
         .get(aiJobId) as DatabaseRow | undefined;
       if (!row) throw new Error('The AI target job was not found.');
       if (toText(row.status) !== 'queued' && toText(row.status) !== 'in_progress') {
@@ -1508,6 +1514,22 @@ export class BatchLedger {
       }
       const attemptCount = toNumber(row.attempt_count);
       if (attemptCount >= 3) throw new Error('A target is limited to three model attempts.');
+      let attemptedModels: unknown = [];
+      try {
+        attemptedModels = JSON.parse(toNullableText(row.attempt_models_json) ?? '[]') as unknown;
+      } catch {
+        throw new Error('Stored AI target attempt models are invalid.');
+      }
+      if (!Array.isArray(attemptedModels) || !attemptedModels.every((id) => typeof id === 'string')) {
+        throw new Error('Stored AI target attempt models are invalid.');
+      }
+      const distinctModels = attemptedModels as string[];
+      if (distinctModels.includes(modelId)) {
+        throw new Error('A target cannot reuse the same model after a distinct-model failover attempt.');
+      }
+      if (distinctModels.length >= 3) {
+        throw new Error('A target is limited to three distinct model attempts.');
+      }
       const claim = this.database.prepare(`
         UPDATE ai_target_jobs SET
           status = 'in_progress',
@@ -1518,6 +1540,7 @@ export class BatchLedger {
           model_id = ?,
           fencing_token = ?,
           lease_expires_at = ?,
+          attempt_models_json = ?,
           updated_at = ?
         WHERE ai_job_id = ?;
       `).run(
@@ -1528,11 +1551,145 @@ export class BatchLedger {
         modelId,
         fencingToken,
         now + this.attemptLeaseMs,
+        serializeCanonical([...distinctModels, modelId]),
         now,
         aiJobId,
       );
       if (claim.changes !== 1) throw new Error('The AI target claim could not be recorded.');
     });
+  }
+
+  getAiTargetJobPayload(aiJobId: string): {
+    aiJobId: string;
+    analysisId: string;
+    targetId: string;
+    status: string;
+    activeAttemptId: string | null;
+    fencingToken: string | null;
+    workerInstanceId: string | null;
+    providerId: AiProviderId | null;
+    modelId: CandidateModelId | null;
+    ruleIds: string[];
+    evidenceRefIds: string[];
+    requestPayload: JsonValue | null;
+  } | null {
+    requiredText(aiJobId, 'aiJobId');
+    const row = this.database.prepare(`
+      SELECT ai_job_id, analysis_id, target_id, status, active_attempt_id,
+             fencing_token, worker_instance_id, provider_id, model_id,
+             request_payload_json
+      FROM ai_target_jobs WHERE ai_job_id = ?;
+    `).get(aiJobId) as DatabaseRow | undefined;
+    if (!row) return null;
+    const ruleIds = (
+      this.database.prepare(`
+        SELECT rule_id FROM target_rule_eligibility
+        WHERE target_id = ? AND status = 'eligible' ORDER BY rule_id;
+      `).all(toText(row.target_id)) as DatabaseRow[]
+    ).map((item) => toText(item.rule_id));
+    const evidenceRefIds = [
+      ...new Set(
+        (this.database.prepare(`
+          SELECT evidence_ref_ids_json FROM target_rule_eligibility
+          WHERE target_id = ? AND status = 'eligible';
+        `).all(toText(row.target_id)) as DatabaseRow[])
+          .flatMap((item) => {
+            const parsed = JSON.parse(toText(item.evidence_ref_ids_json)) as unknown;
+            return Array.isArray(parsed)
+              ? parsed.filter((id): id is string => typeof id === 'string')
+              : [];
+          }),
+      ),
+    ].sort();
+    const requestText = toNullableText(row.request_payload_json);
+    return {
+      aiJobId: toText(row.ai_job_id),
+      analysisId: toText(row.analysis_id),
+      targetId: toText(row.target_id),
+      status: toText(row.status),
+      activeAttemptId: toNullableText(row.active_attempt_id),
+      fencingToken: toNullableText(row.fencing_token),
+      workerInstanceId: toNullableText(row.worker_instance_id),
+      providerId: toNullableText(row.provider_id) as AiProviderId | null,
+      modelId: toNullableText(row.model_id) as CandidateModelId | null,
+      ruleIds,
+      evidenceRefIds,
+      requestPayload: requestText ? JSON.parse(requestText) as JsonValue : null,
+    };
+  }
+
+  failoverAiTargetJob(
+    aiJobId: string,
+    providerId: AiProviderId,
+    modelId: CandidateModelId,
+  ): void {
+    requiredText(aiJobId, 'aiJobId');
+    this.transaction(() => {
+      const row = this.database.prepare(`
+        SELECT status, attempt_count, attempt_models_json
+        FROM ai_target_jobs WHERE ai_job_id = ?;
+      `).get(aiJobId) as DatabaseRow | undefined;
+      if (!row) throw new Error('The AI target job was not found.');
+      if (toText(row.status) !== 'in_progress' && toText(row.status) !== 'failed') {
+        throw new Error('The AI target job is not eligible for failover.');
+      }
+      const attempted = JSON.parse(
+        toNullableText(row.attempt_models_json) ?? '[]',
+      ) as unknown;
+      if (!Array.isArray(attempted) || !attempted.every((id) => typeof id === 'string')) {
+        throw new Error('Stored AI target attempt models are invalid.');
+      }
+      const attemptedModels = attempted as string[];
+      if (attemptedModels.includes(modelId)) {
+        throw new Error('The target cannot fail over to the same model.');
+      }
+      if (attemptedModels.length >= 3 || toNumber(row.attempt_count) >= 3) {
+        throw new Error('A target is limited to three distinct model attempts.');
+      }
+      const now = Date.now();
+      this.database.prepare(`
+        UPDATE ai_target_jobs SET
+          status = 'queued',
+          active_attempt_id = NULL,
+          worker_instance_id = NULL,
+          provider_id = ?,
+          model_id = ?,
+          fencing_token = NULL,
+          lease_expires_at = NULL,
+          updated_at = ?
+        WHERE ai_job_id = ?;
+      `).run(providerId, modelId, now, aiJobId);
+    });
+  }
+
+  renewAiTargetLease(
+    aiJobId: string,
+    attemptId: string,
+    fencingToken: string,
+  ): number {
+    requiredText(aiJobId, 'aiJobId');
+    requiredText(attemptId, 'attemptId');
+    requiredText(fencingToken, 'fencingToken');
+    const now = Date.now();
+    const renewed = this.transaction(() =>
+      this.database.prepare(`
+        UPDATE ai_target_jobs SET
+          lease_expires_at = ?,
+          updated_at = ?
+        WHERE ai_job_id = ? AND status = 'in_progress'
+          AND active_attempt_id = ? AND fencing_token = ?;
+      `).run(
+        now + this.attemptLeaseMs,
+        now,
+        aiJobId,
+        attemptId,
+        fencingToken,
+      ).changes,
+    );
+    if (renewed !== 1) {
+      throw new Error('The AI target lease is stale or invalid.');
+    }
+    return now + this.attemptLeaseMs;
   }
 
   submitTargetRuleResults(results: readonly TargetRuleResultInput[]): void {

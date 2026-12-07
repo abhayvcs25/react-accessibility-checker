@@ -48,6 +48,7 @@ export interface PreparedAssessment {
 
 export interface ScheduledAssessment {
   modelId?: CandidateModelId;
+  failoverModelIds?: readonly CandidateModelId[];
   prepare(model: EligibleModelCandidate): PreparedAssessment;
 }
 
@@ -119,6 +120,9 @@ interface SchedulerTask {
   job: JobRecord;
   estimatedInputTokens: number;
   request: ProviderRequest;
+  assessment: ScheduledAssessment;
+  failoverModelIds: readonly CandidateModelId[];
+  usedModelIds: Set<CandidateModelId>;
 }
 
 interface BudgetReservation {
@@ -821,6 +825,7 @@ export class BoundedAssessmentScheduler {
         model: EligibleModelCandidate;
         prepared: PreparedAssessment;
         requestPayloadHash: string;
+        assessment: ScheduledAssessment;
       }> = [];
       for (const assessment of batchInput.assessments) {
         const assignedModels = assessment.modelId
@@ -891,6 +896,7 @@ export class BoundedAssessmentScheduler {
             model,
             prepared: item,
             requestPayloadHash: payloadHash,
+            assessment,
           });
         }
       }
@@ -923,6 +929,9 @@ export class BoundedAssessmentScheduler {
             job: created.job,
             estimatedInputTokens: item.prepared.estimatedInputTokens,
             request: item.prepared.request,
+            assessment: item.assessment,
+            failoverModelIds: item.assessment.failoverModelIds ?? [],
+            usedModelIds: new Set([item.model.modelId]),
           });
         } else {
           const result = created.job.status === 'succeeded'
@@ -1133,6 +1142,40 @@ export class BoundedAssessmentScheduler {
     });
   }
 
+  private prepareFailoverTask(
+    task: SchedulerTask,
+  ): SchedulerTask | null {
+    const eligible = getEligibleModels();
+    const nextModel = task.failoverModelIds
+      .map((modelId) => eligible.find((model) => model.modelId === modelId))
+      .find((model) => model && !task.usedModelIds.has(model.modelId));
+    if (!nextModel) return null;
+    let prepared: PreparedAssessment;
+    try {
+      prepared = task.assessment.prepare(nextModel);
+    } catch {
+      return null;
+    }
+    if (this.validatePrepared(nextModel, prepared) !== null) return null;
+    let payloadHash: string;
+    try {
+      payloadHash = requestPayloadHash(prepared.request);
+    } catch {
+      return null;
+    }
+    const created = this.options.ledger.createJob({
+      ...prepared.job,
+      batchId: task.batchId,
+      requestPayloadHash: payloadHash,
+    });
+    task.usedModelIds.add(nextModel.modelId);
+    task.model = nextModel;
+    task.job = created.job;
+    task.estimatedInputTokens = prepared.estimatedInputTokens;
+    task.request = prepared.request;
+    return task;
+  }
+
   private async dispatchTask(
     task: SchedulerTask,
     externalSignal?: AbortSignal,
@@ -1153,6 +1196,17 @@ export class BoundedAssessmentScheduler {
     }
 
     for (let attemptNumber = 1; attemptNumber <= this.maxAttempts; attemptNumber += 1) {
+      if (attemptNumber > 1 && task.failoverModelIds.length > 0) {
+        const failover = this.prepareFailoverTask(task);
+        if (!failover) {
+          return toOutcome(
+            task.batchId,
+            this.options.ledger.getJob(task.job.jobId) ?? task.job,
+            'maximum_distinct_models_reached',
+          );
+        }
+        job = task.job;
+      }
       if (externalSignal?.aborted) {
         job = this.options.ledger.getJob(job.jobId) ?? job;
         return toOutcome(task.batchId, job, 'cancelled_before_dispatch');
@@ -1314,6 +1368,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'not_run',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
       clearInterval(renewInterval);
@@ -1347,6 +1405,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'invalid',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
       if (completion.status === 'incomplete') {
@@ -1368,6 +1430,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'invalid',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
 
@@ -1393,6 +1459,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'invalid',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
 
@@ -1418,6 +1488,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'invalid',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
       const updated = this.options.ledger.completeAttempt(

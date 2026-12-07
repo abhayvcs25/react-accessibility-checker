@@ -933,6 +933,13 @@ export async function runContextualAssessmentJobs(
     modelId: (typeof eligibleModelIds)[number] | undefined,
   ) => ({
     ...(modelId ? { modelId } : {}),
+    ...(modelId
+      ? {
+          failoverModelIds: eligibleModelIds.filter(
+            (candidateModelId) => candidateModelId !== modelId,
+          ).slice(0, 2),
+        }
+      : {}),
     prepare: (model: EligibleModelCandidate) =>
       prepareAssessment(
         preparedTarget.unit,
