@@ -3,18 +3,33 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { errorHandler } from '../../src/middleware/errorHandler.js';
-import analyzeProjectRouter from '../../src/routes/analyzeProject.js';
+import { createAnalyzeProjectRouter } from '../../src/routes/analyzeProject.js';
 import { analyzeProject } from '../../src/services/projectAnalyzer.js';
-import { runBareIbmScan } from '../../src/services/checker.js';
+import type { BareIbmScanner } from '../../src/services/projectAnalyzer.js';
 import * as schedulerService from '../../src/services/contextualAssessmentScheduler.js';
 
 describe('POST /api/analyze-project (Prompt 03)', () => {
   let server: Server;
   let baseUrl: string;
+  const scannedHtml: string[] = [];
+  const scanner: BareIbmScanner = async (html) => {
+    scannedHtml.push(html);
+    return {
+      summary: {
+        total: 0,
+        violations: 0,
+        potentialViolations: 0,
+        recommendations: 0,
+        potentialRecommendations: 0,
+        manual: 0,
+      },
+      issues: [],
+    };
+  };
 
   beforeAll(async () => {
     const app = express();
-    app.use(analyzeProjectRouter);
+    app.use(createAnalyzeProjectRouter({ scanner }));
     app.use(errorHandler);
 
     server = createServer(app);
@@ -32,7 +47,8 @@ describe('POST /api/analyze-project (Prompt 03)', () => {
     });
   });
 
-  it('scans native HTML and static JSX projection through real accessibility-checker without calling scheduler or passing raw JSX', async () => {
+  it('sends native HTML and static JSX projection through the scanner boundary without passing raw JSX', async () => {
+    scannedHtml.length = 0;
     const schedulerSpy = vi.spyOn(schedulerService, 'runContextualAssessmentJobs');
 
     const form = new FormData();
@@ -89,21 +105,12 @@ export function App() {
       expect(typeof mappedIssue.sourceLocation.startLine).toBe('number');
     }
 
-    // Also verify via analyzeProject + scanner wrapper that raw JSX never enters getCompliance
-    const scannerSpy = vi.fn(runBareIbmScan);
-    await analyzeProject(
-      [
-        { relativePath: 'src/App.tsx', content: Buffer.from(appSource), byteLength: appSource.length },
-        { relativePath: 'public/index.html', content: Buffer.from(htmlSource), byteLength: htmlSource.length },
-      ],
-      'verify-html-input',
-      scannerSpy,
-    );
-    expect(scannerSpy).toHaveBeenCalledTimes(2);
-    for (const call of scannerSpy.mock.calls) {
-      const htmlArg = String(call[0]);
-      expect(htmlArg).not.toContain('className=');
-      expect(htmlArg).not.toContain('import ');
+    expect(scannedHtml).toHaveLength(2);
+    expect(scannedHtml.some((html) => html.includes('/a.png'))).toBe(true);
+    expect(scannedHtml.some((html) => html.includes('/b.png'))).toBe(true);
+    for (const html of scannedHtml) {
+      expect(html).not.toContain('className=');
+      expect(html).not.toContain('import ');
     }
 
     schedulerSpy.mockRestore();

@@ -29,6 +29,11 @@ import type { ContextAdapterResult } from '../../src/types/contextV2.js';
 const html = '<!doctype html><html><body><button>Continue</button></body></html>';
 const filename = 'sample.html';
 
+const optedInGroqEnvironment = {
+  RAC_CONTEXTUAL_AI_ENABLED: 'true',
+  GROQ_API_KEY: 'test-groq-secret-placeholder',
+} as const;
+
 const model = {
   providerId: 'groq',
   modelId: 'openai/gpt-oss-120b',
@@ -144,6 +149,19 @@ describe('contextual assessment scheduler integration', () => {
     expect(disabledScheduler.run).not.toHaveBeenCalled();
   });
 
+  it('does not schedule eligible models whose provider credentials are missing', async () => {
+    const context = adaptContextSnapshotV2(extractHtmlContextResultV2(html));
+    const missingCredentialScheduler = createScheduler().scheduler;
+
+    await expect(
+      runContextualAssessmentJobs(context, html, filename, {
+        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        scheduler: missingCredentialScheduler,
+      }),
+    ).resolves.toEqual({ outcomes: [] });
+    expect(missingCredentialScheduler.run).not.toHaveBeenCalled();
+  });
+
   it('rejects malformed opt-in values without scheduling', async () => {
     const context = adaptContextSnapshotV2(extractHtmlContextResultV2(html));
     const disabledScheduler = createScheduler().scheduler;
@@ -165,7 +183,7 @@ describe('contextual assessment scheduler integration', () => {
       html,
       filename,
       {
-        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        environment: optedInGroqEnvironment,
         scheduler,
       },
     );
@@ -243,7 +261,7 @@ describe('contextual assessment scheduler integration', () => {
       html,
       filename,
       {
-        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        environment: optedInGroqEnvironment,
         scheduler,
       },
     );
@@ -285,7 +303,7 @@ describe('contextual assessment scheduler integration', () => {
       source,
       'SaveButton.tsx',
       {
-        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        environment: optedInGroqEnvironment,
         scheduler,
         sourceKind: 'react-source-file',
       },
@@ -348,7 +366,7 @@ describe('contextual assessment scheduler integration', () => {
     const { scheduler, getPreparedRequest } = createScheduler();
 
     await runContextualAssessmentJobs(context, contextualHtml, filename, {
-      environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+      environment: optedInGroqEnvironment,
       scheduler,
       projectContext: extraction.projectContext,
     });
@@ -456,7 +474,7 @@ describe('contextual assessment scheduler integration', () => {
     const { scheduler, getPreparedRequest } = createScheduler();
 
     await runContextualAssessmentJobs(context, contextualHtml, filename, {
-      environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+      environment: optedInGroqEnvironment,
       scheduler,
       projectContext: extraction.projectContext,
     });
@@ -514,7 +532,7 @@ describe('contextual assessment scheduler integration', () => {
       sourceHtml,
       filename,
       {
-        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        environment: optedInGroqEnvironment,
         scheduler,
         projectContext: extraction.projectContext,
       },
@@ -547,7 +565,7 @@ describe('contextual assessment scheduler integration', () => {
 
     await expect(
       runContextualAssessmentJobs(context, widgetHtml, filename, {
-        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        environment: optedInGroqEnvironment,
         scheduler,
       }),
     ).resolves.toEqual({ outcomes: [] });
@@ -566,7 +584,7 @@ describe('contextual assessment scheduler integration', () => {
 
     const { scheduler } = createScheduler();
     await runContextualAssessmentJobs(context, twoButtonHtml, filename, {
-      environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+      environment: optedInGroqEnvironment,
       scheduler,
       random: () => 0,
     });
@@ -574,8 +592,8 @@ describe('contextual assessment scheduler integration', () => {
     const batch = scheduler.run.mock.calls[0]?.[0][0];
     expect(batch?.assessments).toHaveLength(2);
     expect(batch?.assessments.map((assessment) => assessment.modelId)).toEqual([
-      'qwen/qwen3.8-27b',
       'openai/gpt-oss-20b',
+      'qwen/qwen3.8-27b',
     ]);
   });
 
@@ -641,7 +659,7 @@ describe('contextual assessment scheduler integration', () => {
     };
 
     const execution = await runContextualAssessmentJobs(context, html, filename, {
-      environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+      environment: optedInGroqEnvironment,
       scheduler,
       random: () => 0,
     });
@@ -667,7 +685,7 @@ describe('contextual assessment scheduler integration', () => {
 
     try {
       await runContextualAssessmentJobs(context, source, 'HomeIcon.tsx', {
-        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        environment: optedInGroqEnvironment,
         scheduler,
         ledger,
         sourceKind: 'react-source-file',
@@ -705,7 +723,7 @@ describe('contextual assessment scheduler integration', () => {
       html,
       filename,
       {
-        environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+        environment: optedInGroqEnvironment,
         scheduler,
       },
     );
@@ -752,7 +770,7 @@ describe('contextual assessment scheduler integration', () => {
       const context = adaptContextSnapshotV2(extractHtmlContextResultV2(html));
       for (const content of [html, html, `${html}<!-- changed -->`]) {
         await runContextualAssessmentJobs(context, content, filename, {
-          environment: { RAC_CONTEXTUAL_AI_ENABLED: 'true' },
+          environment: optedInGroqEnvironment,
           scheduler,
         });
       }

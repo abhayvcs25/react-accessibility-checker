@@ -15,6 +15,8 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    env_file:
+      - ./backend/.env
     environment:
       ASSESSMENT_MODE: distributed
       REDIS_URL: redis://redis:6379
@@ -65,13 +67,14 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     command: ["node", "dist/runtime/worker.js"]
+    env_file:
+      - ./backend/.env
     environment:
       ASSESSMENT_MODE: distributed
       REDIS_URL: redis://redis:6379
       INTERNAL_WORKER_TOKEN: ${INTERNAL_WORKER_TOKEN:?Set INTERNAL_WORKER_TOKEN}
       BACKEND_INTERNAL_URL: http://backend:3001
       WORKER_KIND: ai
-      AI_WORKER_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-1}
     depends_on:
       backend:
         condition: service_healthy

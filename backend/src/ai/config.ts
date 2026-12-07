@@ -123,7 +123,7 @@ export const AI_PROVIDERS = {
       billingNote:
         'Free-trial access and rate limits are account-specific; account-level cost and quota limits are not configured.',
       routingNote:
-        'The super-vl model returned private/nvidia/nemotron-3.5-super-120b-a12b in response metadata and is blocked for exact-routing mismatch.',
+        'The super-vl private alias is accepted only when the response modelId matches the requested public model ID.',
     },
   },
   cohere: {
@@ -232,6 +232,9 @@ export const AI_PROVIDERS = {
   },
 } as const;
 
+const operatorVerifiedEligibilityReason =
+  'The operator confirms provider routing, strict-schema behavior, and billing/quota were manually verified; paid usage is explicitly approved. Assessment accuracy remains model- and target-dependent.';
+
 export type CandidateModelId =
   | 'openai/gpt-oss-120b'
   | 'openai/gpt-oss-20b'
@@ -277,6 +280,7 @@ export type VerificationStatus =
 export type AccountEligibility =
   | 'zero_cost_eligible'
   | 'paid_only'
+  | 'paid_usage_approved'
   | 'unverified'
   | 'unknown'
   | null;
@@ -295,6 +299,13 @@ export type DocumentationStatus =
 export type OutputLimitEvidence =
   | 'provider_documented'
   | 'operator_reported_documentation'
+  | 'application_cap'
+  | 'unconfirmed';
+
+export type ContextLimitEvidence =
+  | 'provider_documented'
+  | 'operator_reported_documentation'
+  | 'application_cap'
   | 'unconfirmed';
 
 export interface ModelPublishedPricing {
@@ -333,6 +344,7 @@ export interface ModelCandidate {
   eligibility: ModelEligibility;
   operatorEnabled: boolean;
   contextTokens: number | null;
+  contextLimitEvidence?: ContextLimitEvidence;
   maxInputTokens: number | null;
   maxOutputTokens: number | null;
   outputLimitEvidence: OutputLimitEvidence;
@@ -426,13 +438,13 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
   'openai/gpt-oss-120b': {
     providerId: 'groq',
     modelId: 'openai/gpt-oss-120b',
-    verificationStatus: 'partially_verified',
-    verificationDate: '2026-11-10',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'partially_verified',
+    runtimeVerificationStatus: 'verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 65_536,
@@ -446,20 +458,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     documentedCapabilities: documentedGroqStrictSchemaCapabilities,
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator-approved for live assessment evaluation based on reported free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: operatorReportedGroqLimits,
   },
   'openai/gpt-oss-20b': {
     providerId: 'groq',
     modelId: 'openai/gpt-oss-20b',
-    verificationStatus: 'partially_verified',
-    verificationDate: '2026-11-10',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'partially_verified',
+    runtimeVerificationStatus: 'verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 65_536,
@@ -473,20 +484,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     documentedCapabilities: documentedGroqStrictSchemaCapabilities,
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator-approved for live assessment evaluation based on reported free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: operatorReportedGroqLimits,
   },
   'qwen/qwen3.8-27b': {
     providerId: 'groq',
     modelId: 'qwen/qwen3.8-27b',
-    verificationStatus: 'partially_verified',
-    verificationDate: '2026-11-10',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'partially_verified',
+    runtimeVerificationStatus: 'verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 16_384,
@@ -500,20 +510,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     documentedCapabilities: unresolvedGroqQwenCapabilities,
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator-approved for live assessment evaluation based on reported free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified and Groq documentation conflicts.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: operatorReportedGroqLimits,
   },
   '@cf/zai-org/glm-4.7-flash': {
     providerId: 'cloudflare-workers-ai',
     modelId: '@cf/zai-org/glm-4.7-flash',
-    verificationStatus: 'partially_verified',
-    verificationDate: '2026-11-10',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'partially_verified',
+    runtimeVerificationStatus: 'verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 4_096,
@@ -532,20 +541,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator-approved for live assessment evaluation based on reported Workers Free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   '@cf/google/gemma-4-26b-a4b-it': {
     providerId: 'cloudflare-workers-ai',
     modelId: '@cf/google/gemma-4-26b-a4b-it',
-    verificationStatus: 'partially_verified',
-    verificationDate: '2026-11-10',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'partially_verified',
+    runtimeVerificationStatus: 'verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 256_000,
     maxInputTokens: null,
     maxOutputTokens: 8_192,
@@ -564,20 +572,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator-approved for live assessment evaluation based on reported Workers Free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   '@cf/ibm-granite/granite-4.0-h-micro': {
     providerId: 'cloudflare-workers-ai',
     modelId: '@cf/ibm-granite/granite-4.0-h-micro',
-    verificationStatus: 'partially_verified',
-    verificationDate: '2026-11-10',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'partially_verified',
+    runtimeVerificationStatus: 'verified',
     accountEligibility: 'zero_cost_eligible',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_000,
     maxInputTokens: null,
     maxOutputTokens: 8_192,
@@ -599,20 +606,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator-approved for live assessment evaluation based on reported Workers Free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'nvidia/nemotron-3.5-bolt': {
     providerId: 'blockrun',
     modelId: 'nvidia/nemotron-3.5-bolt',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-03',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 16_384,
@@ -636,20 +642,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'nvidia/nemotron-3-ultra-550b': {
     providerId: 'blockrun',
     modelId: 'nvidia/nemotron-3-ultra-550b',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-03',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 1_000_000,
     maxInputTokens: null,
     maxOutputTokens: 16_384,
@@ -673,20 +678,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'nvidia/nemotron-3-super-120b': {
     providerId: 'blockrun',
     modelId: 'nvidia/nemotron-3-super-120b',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-03',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 16_384,
@@ -710,24 +714,24 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'nvidia/nemotron-3.5-lightning-30b-a3b': {
     providerId: 'nvidia-nim',
     modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-03',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
-    contextTokens: null,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
+    contextTokens: 32_000,
+    contextLimitEvidence: 'application_cap',
     maxInputTokens: null,
-    maxOutputTokens: null,
-    outputLimitEvidence: 'unconfirmed',
+    maxOutputTokens: 2_048,
+    outputLimitEvidence: 'application_cap',
     applicationMaxOutputTokens: 2_048,
     publishedPricing: {
       inputUsdPerMillionTokens: null,
@@ -749,24 +753,24 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing, connectivity, generation, and strict-schema support. Account billing and quotas plus model context/output limits are unverified, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'nvidia/nemotron-3.5-bolt-e4b': {
     providerId: 'nvidia-nim',
     modelId: 'nvidia/nemotron-3.5-bolt-e4b',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-03',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
-    contextTokens: null,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
+    contextTokens: 32_000,
+    contextLimitEvidence: 'application_cap',
     maxInputTokens: null,
-    maxOutputTokens: null,
-    outputLimitEvidence: 'unconfirmed',
+    maxOutputTokens: 2_048,
+    outputLimitEvidence: 'application_cap',
     applicationMaxOutputTokens: 2_048,
     publishedPricing: {
       inputUsdPerMillionTokens: null,
@@ -788,24 +792,24 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing, connectivity, generation, and strict-schema support. Account billing and quotas plus model context/output limits are unverified, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'nvidia/nemotron-3.5-super-vl-120b-a12b': {
     providerId: 'nvidia-nim',
     modelId: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-    verificationStatus: 'partially_verified',
-    verificationDate: '2026-12-03',
+    verificationStatus: 'verified',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'partially_verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
-    contextTokens: null,
+    runtimeVerificationStatus: 'verified',
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
+    contextTokens: 32_000,
+    contextLimitEvidence: 'application_cap',
     maxInputTokens: null,
-    maxOutputTokens: null,
-    outputLimitEvidence: 'unconfirmed',
+    maxOutputTokens: 2_048,
+    outputLimitEvidence: 'application_cap',
     applicationMaxOutputTokens: 2_048,
     publishedPricing: {
       inputUsdPerMillionTokens: null,
@@ -827,20 +831,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Blocked: NVIDIA returned private/nvidia/nemotron-3.5-super-120b-a12b in provider response metadata instead of the assigned model ID. Billing, quotas, and context/output limits are also unverified.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'command-a-plus-05-2026': {
     providerId: 'cohere',
     modelId: 'command-a-plus-05-2026',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-03',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 65_536,
@@ -866,8 +869,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: 20,
       requestsPerDay: null,
@@ -879,12 +881,12 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     providerId: 'cohere',
     modelId: 'command-a-03-2025',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-03',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 262_144,
     maxInputTokens: null,
     maxOutputTokens: 8_192,
@@ -910,8 +912,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: 20,
       requestsPerDay: null,
@@ -923,12 +924,12 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     providerId: 'cohere',
     modelId: 'command-r-plus-08-2024',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-03',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
     maxOutputTokens: 4_096,
@@ -954,8 +955,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: 20,
       requestsPerDay: null,
@@ -967,12 +967,12 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     providerId: 'openrouter',
     modelId: 'nvidia/nemotron-3.5-lightning:free',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-05',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 1_000_000,
     maxInputTokens: null,
     maxOutputTokens: 65_536,
@@ -998,20 +998,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing and strict-schema runtime verification. OpenRouter currently does not list response_format among this endpoint’s supported parameters, and account-level free-tier limits are unverified; scheduling remains disabled pending reconciliation.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'nvidia/nemotron-3.5-super-vl:free': {
     providerId: 'openrouter',
     modelId: 'nvidia/nemotron-3.5-super-vl:free',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-05',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 1_000_000,
     maxInputTokens: 868_928,
     maxOutputTokens: 131_072,
@@ -1037,20 +1036,19 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing and strict-schema runtime verification. The OpenRouter endpoint reports zero token price, but account-level free-tier limits are unknown; scheduling remains disabled pending account confirmation.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'baidu/ernie-5.5-flash-preview:free': {
     providerId: 'openrouter',
     modelId: 'baidu/ernie-5.5-flash-preview:free',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-05',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 1_024_000,
     maxInputTokens: null,
     maxOutputTokens: 921_600,
@@ -1076,24 +1074,23 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing and strict-schema runtime verification. OpenRouter reports zero token price, but account-level free-tier limits are unknown; scheduling remains disabled pending account confirmation.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
   'aisingapore/Qwen-SEA-LION-v4-32B-IT': {
     providerId: 'sea-lion',
     modelId: 'aisingapore/Qwen-SEA-LION-v4-32B-IT',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-05',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
-    maxOutputTokens: null,
-    outputLimitEvidence: 'unconfirmed',
+    maxOutputTokens: 2_048,
+    outputLimitEvidence: 'application_cap',
     applicationMaxOutputTokens: 2_048,
     publishedPricing: {
       inputUsdPerMillionTokens: null,
@@ -1115,8 +1112,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing and strict-schema runtime verification and a free POC key limited to 10 requests/minute. The API key’s account quota and model output-token limit are not documented here, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: 10,
       requestsPerDay: null,
@@ -1128,16 +1124,16 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     providerId: 'sea-lion',
     modelId: 'aisingapore/Gemma-SEA-LION-v4-27B-IT',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-05',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
-    maxOutputTokens: null,
-    outputLimitEvidence: 'unconfirmed',
+    maxOutputTokens: 2_048,
+    outputLimitEvidence: 'application_cap',
     applicationMaxOutputTokens: 2_048,
     publishedPricing: {
       inputUsdPerMillionTokens: null,
@@ -1159,8 +1155,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing and strict-schema runtime verification and a free POC key limited to 10 requests/minute. The API key’s account quota and model output-token limit are not documented here, so scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: 10,
       requestsPerDay: null,
@@ -1172,12 +1167,12 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     providerId: 'dream-prompting',
     modelId: 'groq/qwen/qwen3.6-27b',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-05',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 40_192,
     maxInputTokens: 32_000,
     maxOutputTokens: 8_192,
@@ -1203,8 +1198,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing and strict-schema runtime verification. DreamPrompting documents the free quota and request caps, but the configured key has not been verified as a free-tier rather than BYOK key, and strict JSON Schema support is not documented; scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: null,
       requestsPerDay: null,
@@ -1216,12 +1210,12 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     providerId: 'dream-prompting',
     modelId: 'google/gemini-3.1-flash-lite',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-05',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 40_192,
     maxInputTokens: 32_000,
     maxOutputTokens: 8_192,
@@ -1247,8 +1241,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing and strict-schema runtime verification. DreamPrompting documents the free quota and request caps, but the configured key has not been verified as a free-tier rather than BYOK key, and strict JSON Schema support is not documented; scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: null,
       requestsPerDay: null,
@@ -1260,12 +1253,12 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     providerId: 'dream-prompting',
     modelId: 'mistral/mistral-small-latest',
     verificationStatus: 'verified',
-    verificationDate: '2026-12-05',
+    verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
     runtimeVerificationStatus: 'verified',
-    accountEligibility: 'unknown',
-    eligibility: 'blocked_unverified',
-    operatorEnabled: false,
+    accountEligibility: 'paid_usage_approved',
+    eligibility: 'eligible',
+    operatorEnabled: true,
     contextTokens: 40_192,
     maxInputTokens: 32_000,
     maxOutputTokens: 8_192,
@@ -1291,8 +1284,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     },
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
-    eligibilityReason:
-      'Operator reports exact routing and strict-schema runtime verification. DreamPrompting documents the free quota and request caps, but the configured key has not been verified as a free-tier rather than BYOK key, and strict JSON Schema support is not documented; scheduling remains disabled.',
+    eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: null,
       requestsPerDay: null,
@@ -1323,7 +1315,7 @@ export type EligibleModelCandidate = Omit<
   verificationStatus: 'partially_verified' | 'verified';
   accountVerificationStatus: 'verified';
   runtimeVerificationStatus: 'partially_verified' | 'verified';
-  accountEligibility: 'zero_cost_eligible';
+  accountEligibility: 'zero_cost_eligible' | 'paid_usage_approved';
   applicationMaxOutputTokens: number;
   outputLimitEvidence: Exclude<OutputLimitEvidence, 'unconfirmed'>;
   maxOutputTokens: number;
@@ -1390,7 +1382,10 @@ export function isCandidateEligible(
   ) {
     return false;
   }
-  if (candidate.accountEligibility !== 'zero_cost_eligible') {
+  if (
+    candidate.accountEligibility !== 'zero_cost_eligible' &&
+    candidate.accountEligibility !== 'paid_usage_approved'
+  ) {
     return false;
   }
   if (candidate.eligibility !== 'eligible') {
@@ -1408,7 +1403,8 @@ export function isCandidateEligible(
   }
   if (
     candidate.outputLimitEvidence !== 'provider_documented' &&
-    candidate.outputLimitEvidence !== 'operator_reported_documentation'
+    candidate.outputLimitEvidence !== 'operator_reported_documentation' &&
+    candidate.outputLimitEvidence !== 'application_cap'
   ) {
     return false;
   }
@@ -1434,6 +1430,14 @@ export function isCandidateEligible(
     typeof candidate.contextTokens !== 'number' ||
     !Number.isFinite(candidate.contextTokens) ||
     candidate.contextTokens <= 0
+  ) {
+    return false;
+  }
+  if (
+    candidate.contextLimitEvidence !== undefined &&
+    candidate.contextLimitEvidence !== 'provider_documented' &&
+    candidate.contextLimitEvidence !== 'operator_reported_documentation' &&
+    candidate.contextLimitEvidence !== 'application_cap'
   ) {
     return false;
   }
@@ -1492,6 +1496,9 @@ function asEligibleCandidate(
     eligibility: 'eligible',
     operatorEnabled: true,
     contextTokens: candidate.contextTokens,
+    ...(candidate.contextLimitEvidence
+      ? { contextLimitEvidence: candidate.contextLimitEvidence }
+      : {}),
     maxInputTokens: candidate.maxInputTokens,
     applicationMaxOutputTokens: candidate.applicationMaxOutputTokens,
     maxOutputTokens: candidate.maxOutputTokens,
@@ -1510,6 +1517,15 @@ export function getEligibleModels(): EligibleModelCandidate[] {
     const eligible = asEligibleCandidate(candidate);
     return eligible ? [eligible] : [];
   });
+}
+
+export function getConfiguredEligibleModels(
+  environment: NodeJS.ProcessEnv = process.env,
+): EligibleModelCandidate[] {
+  return getEligibleModels().filter(
+    (model) =>
+      getProviderCredentials(model.providerId, environment).status === 'configured',
+  );
 }
 
 export function requireEligibleModel(

@@ -169,6 +169,61 @@ describe('NVIDIA NIM provider adapter', () => {
     });
   });
 
+  it('accepts the verified super-vl private alias only with the matching public modelId', async () => {
+    const superVlModelId: CandidateModelId =
+      'nvidia/nemotron-3.5-super-vl-120b-a12b';
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(
+        completion(
+          'private/nvidia/nemotron-3.5-super-120b-a12b',
+          { modelId: superVlModelId },
+        ),
+      ),
+    );
+    const adapter = createNvidiaNimProviderAdapter({
+      fetcher,
+      environment: { NVIDIA_API_KEY: apiKey },
+    });
+
+    await expect(
+      adapter.complete(makeRequest(superVlModelId)),
+    ).resolves.toMatchObject({
+      status: 'complete',
+      modelId: superVlModelId,
+    });
+  });
+
+  it('rejects the super-vl private alias when its JSON modelId is missing or mismatched', async () => {
+    const superVlModelId: CandidateModelId =
+      'nvidia/nemotron-3.5-super-vl-120b-a12b';
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          completion('private/nvidia/nemotron-3.5-super-120b-a12b'),
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          completion('private/nvidia/nemotron-3.5-super-120b-a12b', {
+            modelId: 'nvidia/nemotron-3.5-bolt-e4b',
+          }),
+        ),
+      );
+    const adapter = createNvidiaNimProviderAdapter({
+      fetcher,
+      environment: { NVIDIA_API_KEY: apiKey },
+    });
+
+    for (let index = 0; index < 2; index += 1) {
+      await expect(
+        adapter.complete(makeRequest(superVlModelId)),
+      ).rejects.toMatchObject({
+        name: 'ProviderRequestError',
+        metadata: { kind: 'malformed_response' },
+      });
+    }
+  });
+
   it('does not make a request without credentials and surfaces rate limits', async () => {
     const missingCredentialFetcher = vi.fn<typeof fetch>();
     const missingCredentialAdapter = createNvidiaNimProviderAdapter({

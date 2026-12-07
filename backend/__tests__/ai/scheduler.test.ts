@@ -187,7 +187,7 @@ afterEach(() => {
 });
 
 describe('bounded AI assessment scheduler', () => {
-  it('dispatches eligible evaluation models and blocks models with unverified billing', async () => {
+  it('dispatches configured Groq and Cloudflare models while BlockRun stays operator-disabled', async () => {
     for (const candidate of Object.values(MODEL_CANDIDATES)) {
       if (candidate.providerId !== 'blockrun') {
         candidate.eligibility = 'eligible';
@@ -205,7 +205,8 @@ describe('bounded AI assessment scheduler', () => {
       assessments: [makeAssessment('evaluation-component')],
     }]);
 
-    expect(result.blockedModels).toHaveLength(17);
+    expect(result.blockedModels).toHaveLength(3);
+    expect(result.blockedModels.every((model) => model.providerId === 'blockrun')).toBe(true);
     expect(result.jobs).toHaveLength(6);
     expect(result.batches[0]?.plannedJobCount).toBe(6);
     expect(groq.complete).toHaveBeenCalledTimes(3);

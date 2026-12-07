@@ -110,6 +110,7 @@ export interface DistributedAiOutcomeRecord {
   attemptCount: number;
   attemptedModelIds: string[];
   requestPayload: JsonValue | null;
+  leaseExpiresAt: number | null;
   ruleIds: string[];
   results: Array<{
     ruleId: string;
@@ -192,6 +193,52 @@ export interface CreateAiTargetJobInput {
   modelId?: CandidateModelId;
   requestPayload?: JsonValue;
 }
+
+export interface ExpiredAiTargetJob {
+  aiJobId: string;
+  analysisId: string;
+  targetId: string;
+  activeAttemptId: string;
+  fencingToken: string;
+  workerInstanceId: string | null;
+  providerId: AiProviderId;
+  modelId: CandidateModelId;
+  attemptCount: number;
+  attemptedModelIds: string[];
+  leaseExpiresAt: number;
+  requestPayload: JsonValue;
+}
+
+export interface RecoverExpiredAiTargetJobInput {
+  aiJobId: string;
+  activeAttemptId: string;
+  fencingToken: string;
+  now: number;
+  nextAttempt?: {
+    attemptId: string;
+    fencingToken: string;
+    providerId: AiProviderId;
+    modelId: CandidateModelId;
+    requestPayload: JsonValue;
+  };
+}
+
+export type RecoverExpiredAiTargetJobResult =
+  | {
+      kind: 'requeued';
+      aiJobId: string;
+      analysisId: string;
+      targetId: string;
+      attemptId: string;
+      fencingToken: string;
+      providerId: AiProviderId;
+      modelId: CandidateModelId;
+    }
+  | {
+      kind: 'terminalized';
+      aiJobId: string;
+      analysisId: string;
+    };
 
 export interface TargetRuleResultInput {
   aiJobId: string;
@@ -1204,7 +1251,7 @@ export class BatchLedger {
     analysisId: string,
     status: AnalysisRecord['status'],
     completed = false,
-  ): void {
+  ): number {
     requiredText(analysisId, 'analysisId');
     const now = Date.now();
     const result = this.database.prepare(`
@@ -1213,6 +1260,7 @@ export class BatchLedger {
       WHERE analysis_id = ?;
     `).run(status, now, completed ? now : null, analysisId);
     if (result.changes !== 1) throw new Error('The analysis was not found.');
+    return result.changes;
   }
 
   saveDistributedAnalysisReport(
@@ -1322,7 +1370,7 @@ export class BatchLedger {
     const jobRows = this.database.prepare(`
       SELECT j.ai_job_id, j.target_id, j.status, j.attempt_count,
              j.attempt_models_json, j.provider_id, j.model_id,
-             j.request_payload_json, t.project_id
+             j.request_payload_json, j.lease_expires_at, t.project_id
       FROM ai_target_jobs j
       JOIN analysis_targets t ON t.target_id = j.target_id
       WHERE j.analysis_id = ?
@@ -1358,6 +1406,7 @@ export class BatchLedger {
         status: toText(job.status),
         attemptCount: toNumber(job.attempt_count),
         attemptedModelIds,
+        leaseExpiresAt: toNullableNumber(job.lease_expires_at),
         requestPayload: requestText
           ? JSON.parse(requestText) as JsonValue
           : null,
@@ -1891,6 +1940,236 @@ export class BatchLedger {
     });
   }
 
+  getExpiredAiTargetJobs(now = Date.now()): ExpiredAiTargetJob[] {
+    if (!Number.isSafeInteger(now)) {
+      throw new RangeError('now must be an integer timestamp.');
+    }
+    const rows = this.database.prepare(`
+      SELECT ai_job_id, analysis_id, target_id, active_attempt_id,
+             fencing_token, worker_instance_id, provider_id, model_id,
+             attempt_count, attempt_models_json, lease_expires_at,
+             request_payload_json
+      FROM ai_target_jobs
+      WHERE status = 'in_progress' AND lease_expires_at IS NOT NULL
+        AND lease_expires_at <= ?
+      ORDER BY lease_expires_at, ai_job_id;
+    `).all(now) as DatabaseRow[];
+    return rows.map((row) => {
+      const activeAttemptId = toNullableText(row.active_attempt_id);
+      const fencingToken = toNullableText(row.fencing_token);
+      const providerId = toNullableText(row.provider_id);
+      const modelId = toNullableText(row.model_id);
+      const requestPayload = toNullableText(row.request_payload_json);
+      if (!activeAttemptId || !fencingToken || !providerId || !modelId || !requestPayload) {
+        throw new Error('An expired AI target attempt is missing its assignment or request.');
+      }
+      return {
+        aiJobId: toText(row.ai_job_id),
+        analysisId: toText(row.analysis_id),
+        targetId: toText(row.target_id),
+        activeAttemptId,
+        fencingToken,
+        workerInstanceId: toNullableText(row.worker_instance_id),
+        providerId: providerId as AiProviderId,
+        modelId: modelId as CandidateModelId,
+        attemptCount: toNumber(row.attempt_count),
+        attemptedModelIds: parseStringArray(row.attempt_models_json),
+        leaseExpiresAt: toNumber(row.lease_expires_at),
+        requestPayload: parseJsonValue(requestPayload),
+      };
+    });
+  }
+
+  recoverExpiredAiTargetJob(
+    input: RecoverExpiredAiTargetJobInput,
+  ): RecoverExpiredAiTargetJobResult | null {
+    requiredText(input.aiJobId, 'aiJobId');
+    requiredText(input.activeAttemptId, 'activeAttemptId');
+    requiredText(input.fencingToken, 'fencingToken');
+    if (!Number.isSafeInteger(input.now)) {
+      throw new RangeError('now must be an integer timestamp.');
+    }
+    if (input.nextAttempt) {
+      requiredText(input.nextAttempt.attemptId, 'attemptId');
+      requiredText(input.nextAttempt.fencingToken, 'fencingToken');
+      if (input.nextAttempt.attemptId === input.activeAttemptId ||
+          input.nextAttempt.fencingToken === input.fencingToken) {
+        throw new Error('A recovered AI attempt requires new identifiers.');
+      }
+    }
+
+    return this.transaction(() => {
+      const row = this.database.prepare(`
+        SELECT analysis_id, target_id, status, active_attempt_id, fencing_token,
+               worker_instance_id, provider_id, model_id, attempt_count,
+               attempt_models_json, lease_expires_at
+        FROM ai_target_jobs WHERE ai_job_id = ?;
+      `).get(input.aiJobId) as DatabaseRow | undefined;
+      if (!row ||
+          toText(row.status) !== 'in_progress' ||
+          toNullableText(row.active_attempt_id) !== input.activeAttemptId ||
+          toNullableText(row.fencing_token) !== input.fencingToken) {
+        return null;
+      }
+      const leaseExpiresAt = toNullableNumber(row.lease_expires_at);
+      if (leaseExpiresAt === null || leaseExpiresAt > input.now) return null;
+
+      const attemptCount = toNumber(row.attempt_count);
+      const attemptedModelIds = parseStringArray(row.attempt_models_json);
+      const nextAttempt = input.nextAttempt;
+      const exhausted = attemptCount >= 3 || !nextAttempt;
+      const now = input.now;
+      if (exhausted) {
+        const terminalized = this.database.prepare(`
+          UPDATE ai_target_jobs SET
+            status = 'cannot_be_assessed',
+            active_attempt_id = NULL,
+            worker_instance_id = NULL,
+            fencing_token = NULL,
+            lease_expires_at = NULL,
+            completed_at = ?,
+            updated_at = ?
+          WHERE ai_job_id = ? AND status = 'in_progress'
+            AND active_attempt_id = ? AND fencing_token = ?
+            AND lease_expires_at <= ?;
+        `).run(
+          now,
+          now,
+          input.aiJobId,
+          input.activeAttemptId,
+          input.fencingToken,
+          now,
+        );
+        if (terminalized.changes !== 1) return null;
+        return {
+          kind: 'terminalized',
+          aiJobId: input.aiJobId,
+          analysisId: toText(row.analysis_id),
+        };
+      }
+
+      if (attemptedModelIds.includes(nextAttempt.modelId)) {
+        throw new Error('An expired AI target must fail over to an untried model.');
+      }
+      if (MODEL_CANDIDATES[nextAttempt.modelId]?.providerId !== nextAttempt.providerId) {
+        throw new Error('The recovered provider does not match the candidate model.');
+      }
+      if (
+        typeof nextAttempt.requestPayload !== 'object' ||
+        nextAttempt.requestPayload === null ||
+        Array.isArray(nextAttempt.requestPayload) ||
+        nextAttempt.requestPayload.modelId !== nextAttempt.modelId
+      ) {
+        throw new Error('The recovered AI request must match its candidate model.');
+      }
+      const requeued = this.database.prepare(`
+        UPDATE ai_target_jobs SET
+          status = 'in_progress',
+          attempt_count = ?,
+          active_attempt_id = ?,
+          worker_instance_id = 'central-failover',
+          provider_id = ?,
+          model_id = ?,
+          fencing_token = ?,
+          lease_expires_at = ?,
+          request_payload_json = ?,
+          attempt_models_json = ?,
+          completed_at = NULL,
+          updated_at = ?
+        WHERE ai_job_id = ? AND status = 'in_progress'
+          AND active_attempt_id = ? AND fencing_token = ?
+          AND lease_expires_at <= ?;
+      `).run(
+        attemptCount + 1,
+        nextAttempt.attemptId,
+        nextAttempt.providerId,
+        nextAttempt.modelId,
+        nextAttempt.fencingToken,
+        now + this.attemptLeaseMs,
+        serializeCanonical(nextAttempt.requestPayload),
+        serializeCanonical([...attemptedModelIds, nextAttempt.modelId]),
+        now,
+        input.aiJobId,
+        input.activeAttemptId,
+        input.fencingToken,
+        now,
+      );
+      if (requeued.changes !== 1) return null;
+      return {
+        kind: 'requeued',
+        aiJobId: input.aiJobId,
+        analysisId: toText(row.analysis_id),
+        targetId: toText(row.target_id),
+        attemptId: nextAttempt.attemptId,
+        fencingToken: nextAttempt.fencingToken,
+        providerId: nextAttempt.providerId,
+        modelId: nextAttempt.modelId,
+      };
+    });
+  }
+
+  assignAiTargetWorker(
+    aiJobId: string,
+    workerInstanceId: string,
+    attemptId: string,
+    fencingToken: string,
+    providerId: AiProviderId,
+    modelId: CandidateModelId,
+  ): void {
+    requiredText(aiJobId, 'aiJobId');
+    requiredText(workerInstanceId, 'workerInstanceId');
+    requiredText(attemptId, 'attemptId');
+    requiredText(fencingToken, 'fencingToken');
+    this.transaction(() => {
+      const row = this.database.prepare(`
+        SELECT status, active_attempt_id, fencing_token, worker_instance_id,
+               lease_expires_at,
+               provider_id, model_id
+        FROM ai_target_jobs WHERE ai_job_id = ?;
+      `).get(aiJobId) as DatabaseRow | undefined;
+      if (!row) throw new Error('The AI target job was not found.');
+      if (
+        toText(row.status) !== 'in_progress' ||
+        toNullableText(row.active_attempt_id) !== attemptId ||
+        toNullableText(row.fencing_token) !== fencingToken ||
+        toNullableText(row.provider_id) !== providerId ||
+        toNullableText(row.model_id) !== modelId
+      ) {
+        throw new Error('The AI target assignment is stale or invalid.');
+      }
+      const currentWorker = toNullableText(row.worker_instance_id);
+      const now = Date.now();
+      const leaseExpiresAt = toNullableNumber(row.lease_expires_at);
+      if (leaseExpiresAt === null || leaseExpiresAt <= now) {
+        throw new Error('The AI target lease expired before worker assignment.');
+      }
+      if (currentWorker !== 'central-dispatch' &&
+          currentWorker !== 'central-failover') {
+        throw new Error('The AI target attempt is already assigned to a worker.');
+      }
+      const assignment = this.database.prepare(`
+        UPDATE ai_target_jobs
+        SET worker_instance_id = ?, lease_expires_at = ?, updated_at = ?
+        WHERE ai_job_id = ? AND status = 'in_progress'
+          AND active_attempt_id = ? AND fencing_token = ?
+          AND worker_instance_id = ? AND lease_expires_at > ?;
+      `).run(
+        workerInstanceId,
+        now + this.attemptLeaseMs,
+        now,
+        aiJobId,
+        attemptId,
+        fencingToken,
+        currentWorker,
+        now,
+      );
+      if (assignment.changes !== 1) {
+        throw new Error('The AI target worker assignment could not be recorded.');
+      }
+      return now + this.attemptLeaseMs;
+    });
+  }
+
   getAiTargetJobPayload(aiJobId: string): {
     aiJobId: string;
     analysisId: string;
@@ -1901,6 +2180,9 @@ export class BatchLedger {
     workerInstanceId: string | null;
     providerId: AiProviderId | null;
     modelId: CandidateModelId | null;
+    attemptCount: number;
+    attemptedModelIds: string[];
+    leaseExpiresAt: number | null;
     ruleIds: string[];
     evidenceRefIds: string[];
     requestPayload: JsonValue | null;
@@ -1909,7 +2191,8 @@ export class BatchLedger {
     const row = this.database.prepare(`
       SELECT ai_job_id, analysis_id, target_id, status, active_attempt_id,
              fencing_token, worker_instance_id, provider_id, model_id,
-             request_payload_json
+             request_payload_json, attempt_count, attempt_models_json,
+             lease_expires_at
       FROM ai_target_jobs WHERE ai_job_id = ?;
     `).get(aiJobId) as DatabaseRow | undefined;
     if (!row) return null;
@@ -1947,6 +2230,9 @@ export class BatchLedger {
       ruleIds,
       evidenceRefIds,
       requestPayload: requestText ? JSON.parse(requestText) as JsonValue : null,
+      attemptCount: toNumber(row.attempt_count),
+      attemptedModelIds: parseStringArray(row.attempt_models_json),
+      leaseExpiresAt: toNullableNumber(row.lease_expires_at),
     };
   }
 
@@ -1996,10 +2282,12 @@ export class BatchLedger {
 
   renewAiTargetLease(
     aiJobId: string,
+    workerInstanceId: string,
     attemptId: string,
     fencingToken: string,
   ): number {
     requiredText(aiJobId, 'aiJobId');
+    requiredText(workerInstanceId, 'workerInstanceId');
     requiredText(attemptId, 'attemptId');
     requiredText(fencingToken, 'fencingToken');
     const now = Date.now();
@@ -2009,13 +2297,16 @@ export class BatchLedger {
           lease_expires_at = ?,
           updated_at = ?
         WHERE ai_job_id = ? AND status = 'in_progress'
-          AND active_attempt_id = ? AND fencing_token = ?;
+          AND active_attempt_id = ? AND fencing_token = ?
+          AND worker_instance_id = ? AND lease_expires_at > ?;
       `).run(
         now + this.attemptLeaseMs,
         now,
         aiJobId,
         attemptId,
         fencingToken,
+        workerInstanceId,
+        now,
       ).changes,
     );
     if (renewed !== 1) {
@@ -2034,7 +2325,7 @@ export class BatchLedger {
       const job = this.database
         .prepare(
           `SELECT target_id, status, active_attempt_id, fencing_token,
-                  provider_id, model_id
+                  provider_id, model_id, lease_expires_at
            FROM ai_target_jobs WHERE ai_job_id = ?;`,
         )
         .get(aiJobId) as DatabaseRow | undefined;
@@ -2046,6 +2337,10 @@ export class BatchLedger {
       const activeFencingToken = toNullableText(job.fencing_token);
       if (!activeAttemptId || !activeFencingToken) {
         throw new Error('The AI target job has no active assignment.');
+      }
+      if (toNullableNumber(job.lease_expires_at) === null ||
+          toNumber(job.lease_expires_at) <= now) {
+        throw new Error('The AI target lease expired before result submission.');
       }
       const eligibleRows = this.database.prepare(`
         SELECT rule_id, evidence_ref_ids_json FROM target_rule_eligibility
@@ -2186,7 +2481,7 @@ export class BatchLedger {
     requiredText(fencingToken, 'fencingToken');
     this.transaction(() => {
       const row = this.database.prepare(`
-        SELECT status, active_attempt_id, fencing_token
+        SELECT status, active_attempt_id, fencing_token, lease_expires_at
         FROM ai_target_jobs WHERE ai_job_id = ?;
       `).get(aiJobId) as DatabaseRow | undefined;
       if (!row) throw new Error('The AI target job was not found.');
@@ -2194,6 +2489,10 @@ export class BatchLedger {
       if (toNullableText(row.active_attempt_id) !== attemptId) throw new Error('The AI target attempt is stale.');
       if (toNullableText(row.fencing_token) !== fencingToken) throw new Error('The AI target fencing token is stale.');
       const now = Date.now();
+      if (toNullableNumber(row.lease_expires_at) === null ||
+          toNumber(row.lease_expires_at) <= now) {
+        throw new Error('The AI target lease expired before result submission.');
+      }
       this.database.prepare(`
         UPDATE ai_target_jobs SET
           status = ?,

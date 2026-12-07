@@ -5,7 +5,7 @@ import {
   type CreateBatchInput,
 } from '../ai/batchLedger.js';
 import {
-  getEligibleModels,
+  getConfiguredEligibleModels,
   type EligibleModelCandidate,
 } from '../ai/config.js';
 import { createCloudflareProviderAdapter } from '../ai/cloudflareProviderClient.js';
@@ -961,9 +961,12 @@ export async function runContextualAssessmentJobs(
   }
 
   const eligibleModelIds = shuffleModelIds(
-    getEligibleModels().map((model) => model.modelId),
+    getConfiguredEligibleModels(environment).map((model) => model.modelId),
     options.random ?? Math.random,
   );
+  if (eligibleModelIds.length === 0) {
+    return { outcomes: [] };
+  }
   const targetMetadata = new Map<string, PreparedTarget>();
   const preparedTargets = [...groupedUnits.values()].map(({ unit, ruleIds }, index) => {
     const evidence = getAssessmentEvidence(unit, options.projectContext);

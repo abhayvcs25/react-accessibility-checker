@@ -90,6 +90,31 @@ app.use(errorHandler);
 
 const server = createServer(app);
 let isShuttingDown = false;
+let aiLeaseReaper: NodeJS.Timeout | null = null;
+let aiLeaseReaperRunning = false;
+
+if (distributedAnalysis) {
+  aiLeaseReaper = setInterval(() => {
+    if (aiLeaseReaperRunning) return;
+    aiLeaseReaperRunning = true;
+    void distributedAnalysis!.reapExpiredAiTargets()
+      .then(async (terminalAnalysisIds) => {
+        for (const analysisId of terminalAnalysisIds) {
+          await distributedAnalysis!.onAiResult(analysisId);
+        }
+      })
+      .catch((error: unknown) => {
+        logger.error(
+          { error: error instanceof Error ? error.message : String(error) },
+          'Distributed AI lease recovery failed',
+        );
+      })
+      .finally(() => {
+        aiLeaseReaperRunning = false;
+      });
+  }, 5_000);
+  aiLeaseReaper.unref();
+}
 
 server.on('error', (error: Error) => {
   logger.error({ error: error.message, stack: error.stack }, 'Backend server error');
@@ -110,6 +135,10 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   }
   isShuttingDown = true;
   logger.info({ signal }, 'Shutting down backend server');
+  if (aiLeaseReaper) {
+    clearInterval(aiLeaseReaper);
+    aiLeaseReaper = null;
+  }
 
   let shutdownFailed = false;
   try {

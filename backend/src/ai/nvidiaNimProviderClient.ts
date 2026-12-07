@@ -35,6 +35,18 @@ function isSupportedModel(
   return NVIDIA_NIM_MODEL_IDS.some((id) => id === modelId);
 }
 
+function matchesResolvedModel(
+  body: Record<string, unknown>,
+  requestedModelId: CandidateModelId,
+): boolean {
+  if (body.model === requestedModelId) return true;
+  return (
+    requestedModelId === 'nvidia/nemotron-3.5-super-vl-120b-a12b' &&
+    body.model === 'private/nvidia/nemotron-3.5-super-120b-a12b' &&
+    body.modelId === requestedModelId
+  );
+}
+
 function requestError(
   kind: ProviderErrorKind,
   message: string,
@@ -265,7 +277,7 @@ export function createNvidiaNimProviderAdapter(
         }
         if (
           !isRecord(body) ||
-          body.model !== request.modelId ||
+          !matchesResolvedModel(body, request.modelId) ||
           !Array.isArray(body.choices) ||
           body.choices.length === 0
         ) {

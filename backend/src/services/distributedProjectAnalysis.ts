@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { QueueRuntime } from '../runtime/queueRuntime.js';
 import { BatchLedger, type JsonValue } from '../ai/batchLedger.js';
-import { getEligibleModels, MODEL_CANDIDATES } from '../ai/config.js';
+import {
+  getConfiguredEligibleModels,
+  MODEL_CANDIDATES,
+  type EligibleModelCandidate,
+} from '../ai/config.js';
 import { adaptReactProjectIndex } from './reactProjectAdapter.js';
 import {
   processProjectIntakeWithAccepted,
@@ -101,6 +105,67 @@ function reportDocument(
     throw new Error('The persisted analysis report is unavailable or invalid.');
   }
   return value as unknown as DistributedProjectDraft;
+}
+
+function requestForModel(
+  payload: JsonValue,
+  model: EligibleModelCandidate,
+): JsonValue {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    throw new Error('The expired AI target request is not an object.');
+  }
+  const request = { ...payload };
+  if (
+    typeof request.maxOutputTokens !== 'number' ||
+    !Number.isSafeInteger(request.maxOutputTokens) ||
+    request.maxOutputTokens < 1 ||
+    !Array.isArray(request.messages)
+  ) {
+    throw new Error('The expired AI target request is missing bounded messages or output limits.');
+  }
+  const userMessageIndex = request.messages.findIndex(
+    (message) =>
+      typeof message === 'object' &&
+      message !== null &&
+      !Array.isArray(message) &&
+      message.role === 'user',
+  );
+  const userMessage = request.messages[userMessageIndex];
+  if (
+    userMessageIndex < 0 ||
+    typeof userMessage !== 'object' ||
+    userMessage === null ||
+    Array.isArray(userMessage) ||
+    typeof userMessage.content !== 'string'
+  ) {
+    throw new Error('The expired AI target request has no valid user message.');
+  }
+  const parsedContent: unknown = JSON.parse(userMessage.content);
+  if (
+    typeof parsedContent !== 'object' ||
+    parsedContent === null ||
+    Array.isArray(parsedContent)
+  ) {
+    throw new Error('The expired AI target user payload is invalid.');
+  }
+  const updatedMessages = [...request.messages];
+  updatedMessages[userMessageIndex] = {
+    ...userMessage,
+    content: JSON.stringify({
+      ...parsedContent,
+      providerId: model.providerId,
+      modelId: model.modelId,
+    }),
+  };
+  return {
+    ...request,
+    modelId: model.modelId,
+    maxOutputTokens: Math.min(
+      request.maxOutputTokens,
+      model.applicationMaxOutputTokens,
+    ),
+    messages: updatedMessages,
+  };
 }
 
 export class DistributedProjectAnalysis {
@@ -287,6 +352,58 @@ export class DistributedProjectAnalysis {
     await this.finalizeIfAiIsTerminal(analysisId);
   }
 
+  async reapExpiredAiTargets(now = Date.now()): Promise<string[]> {
+    const workerModelIds = new Set(
+      parseWorkerModelCapabilities(this.environment.AI_WORKER_MODEL_IDS),
+    );
+    const eligibleModels = getConfiguredEligibleModels(this.environment).filter((model) =>
+      workerModelIds.has(model.modelId),
+    );
+    const terminalAnalysisIds = new Set<string>();
+
+    for (const expired of this.ledger.getExpiredAiTargetJobs(now)) {
+      const nextModel = expired.attemptCount < 3
+        ? eligibleModels.find(
+            (model) => !expired.attemptedModelIds.includes(model.modelId),
+          )
+        : undefined;
+      const nextAttempt = nextModel
+        ? {
+            attemptId: randomUUID(),
+            fencingToken: randomUUID(),
+            providerId: nextModel.providerId,
+            modelId: nextModel.modelId,
+            requestPayload: requestForModel(expired.requestPayload, nextModel),
+          }
+        : undefined;
+      const recovered = this.ledger.recoverExpiredAiTargetJob({
+        aiJobId: expired.aiJobId,
+        activeAttemptId: expired.activeAttemptId,
+        fencingToken: expired.fencingToken,
+        now,
+        ...(nextAttempt ? { nextAttempt } : {}),
+      });
+      if (!recovered) continue;
+
+      if (recovered.kind === 'terminalized') {
+        terminalAnalysisIds.add(recovered.analysisId);
+        continue;
+      }
+      await this.runtime.enqueueAiTarget({
+        kind: 'ai',
+        aiJobId: recovered.aiJobId,
+        analysisId: recovered.analysisId,
+        targetId: recovered.targetId,
+        attemptId: recovered.attemptId,
+        fencingToken: recovered.fencingToken,
+        providerId: recovered.providerId,
+        modelId: recovered.modelId,
+      });
+    }
+
+    return [...terminalAnalysisIds];
+  }
+
   async getStatus(analysisId: string): Promise<DistributedAnalysisStatus | null> {
     const analysis = this.ledger.getAnalysis(analysisId);
     if (!analysis || analysis.mode !== 'distributed') return null;
@@ -390,7 +507,7 @@ export class DistributedProjectAnalysis {
       throw new Error('RAC_CONTEXTUAL_AI_ENABLED must be set to true or false.');
     }
     const eligibleModels = optIn === 'true'
-      ? getEligibleModels().filter((model) =>
+      ? getConfiguredEligibleModels(this.environment).filter((model) =>
           parseWorkerModelCapabilities(this.environment.AI_WORKER_MODEL_IDS)
             .includes(model.modelId),
         )

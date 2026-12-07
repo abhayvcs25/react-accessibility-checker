@@ -293,35 +293,91 @@ export function createInternalRuntimeRouter(
         res.status(409).json({ error: 'AI target job is not claimable.' });
         return;
       }
+      if (
+        !payload.providerId ||
+        !payload.modelId ||
+        payload.providerId !== providerId ||
+        payload.modelId !== modelId
+      ) {
+        res.status(409).json({ error: 'AI target worker assignment does not match the queued model.' });
+        return;
+      }
       try {
-        ledger.claimAiTargetJob(
-          jobId,
-          workerInstanceId,
-          attemptId,
-          fencingToken,
-          providerId as never,
-          modelId as never,
-        );
+        if (payload.status === 'queued') {
+          ledger.claimAiTargetJob(
+            jobId,
+            workerInstanceId,
+            attemptId,
+            fencingToken,
+            payload.providerId,
+            payload.modelId,
+          );
+        } else {
+          ledger.assignAiTargetWorker(
+            jobId,
+            workerInstanceId,
+            attemptId,
+            fencingToken,
+            payload.providerId,
+            payload.modelId,
+          );
+        }
       } catch (error) {
         res.status(409).json({
           error: error instanceof Error ? error.message : 'AI target claim failed.',
         });
         return;
       }
-      if (!payload.requestPayload) {
+      const assignedPayload = ledger.getAiTargetJobPayload(jobId);
+      if (!assignedPayload?.requestPayload ||
+          assignedPayload.activeAttemptId !== attemptId ||
+          assignedPayload.workerInstanceId !== workerInstanceId) {
         res.status(409).json({ error: 'AI target request payload is unavailable.' });
         return;
       }
       res.status(200).json({
-        aiJobId: payload.aiJobId,
-        targetId: payload.targetId,
+        aiJobId: assignedPayload.aiJobId,
+        targetId: assignedPayload.targetId,
         providerId,
         modelId,
-        request: payload.requestPayload,
-        ruleIds: payload.ruleIds,
-        evidenceRefIds: payload.evidenceRefIds,
-        fencingToken,
+        request: assignedPayload.requestPayload,
+        ruleIds: assignedPayload.ruleIds,
+        evidenceRefIds: assignedPayload.evidenceRefIds,
+        attemptId: assignedPayload.activeAttemptId,
+        fencingToken: assignedPayload.fencingToken,
+        leaseTtlMs: ledger.attemptLeaseMs,
       });
+    },
+  );
+
+  router.post(
+    '/api/internal/work/ai-target/:jobId/lease',
+    authenticate,
+    (req, res) => {
+      const jobId = routeParam(req.params.jobId);
+      const { workerInstanceId, attemptId, fencingToken } = req.body ?? {};
+      if (
+        !jobId ||
+        typeof workerInstanceId !== 'string' ||
+        typeof attemptId !== 'string' ||
+        typeof fencingToken !== 'string'
+      ) {
+        res.status(400).json({ error: 'Invalid AI target lease renewal.' });
+        return;
+      }
+      try {
+        const leaseExpiresAt = ledger.renewAiTargetLease(
+          jobId,
+          workerInstanceId,
+          attemptId,
+          fencingToken,
+        );
+        res.status(200).json({ leaseExpiresAt });
+      } catch (error) {
+        res.status(409).json({
+          error: error instanceof Error ? error.message : 'AI target lease renewal failed.',
+        });
+      }
     },
   );
 
@@ -358,6 +414,9 @@ export function createInternalRuntimeRouter(
       if (!payload ||
           payload.activeAttemptId !== attemptId ||
           payload.fencingToken !== fencingToken ||
+          payload.workerInstanceId !== workerInstanceId ||
+          payload.leaseExpiresAt === null ||
+          payload.leaseExpiresAt <= Date.now() ||
           payload.providerId !== providerId ||
           payload.modelId !== modelId) {
         res.status(409).json({ error: 'AI target result is stale or invalid.' });

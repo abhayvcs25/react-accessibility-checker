@@ -212,13 +212,26 @@ describe('internal runtime transport', () => {
       'groq',
       'openai/gpt-oss-120b',
     );
+    const headers = {
+      authorization: `Bearer ${'t'.repeat(32)}`,
+      'content-type': 'application/json',
+    };
+    const work = await fetch(`${baseUrl}/api/internal/work/ai-target/ai-job`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        workerInstanceId: 'ai-worker-1',
+        attemptId: 'attempt-ai',
+        fencingToken: 'fence-ai',
+        providerId: 'groq',
+        modelId: 'openai/gpt-oss-120b',
+      }),
+    });
+    expect(work.status).toBe(200);
 
     const response = await fetch(`${baseUrl}/api/internal/results/ai-target/ai-job`, {
       method: 'POST',
-      headers: {
-        authorization: `Bearer ${'t'.repeat(32)}`,
-        'content-type': 'application/json',
-      },
+      headers,
       body: JSON.stringify({
         workerInstanceId: 'ai-worker-1',
         attemptId: 'attempt-ai',
@@ -232,5 +245,146 @@ describe('internal runtime transport', () => {
     expect(response.status).toBe(200);
     expect(ledger.getAiTargetJobPayload('ai-job')?.status).toBe('failed');
     expect(ledger.getDistributedJobCounts('analysis-ai').ai.failed).toBe(1);
+  });
+
+  it('assigns a centrally claimed AI attempt once without incrementing its model history', async () => {
+    ledger.createAnalysis({
+      analysisId: 'analysis-ai-assignment',
+      projectId: 'project-ai-assignment',
+      mode: 'distributed',
+      targetCeiling: 100,
+    });
+    ledger.createTarget({
+      targetId: 'target-ai-assignment',
+      analysisId: 'analysis-ai-assignment',
+      projectId: 'project-target-assignment',
+      targetKind: 'button',
+      filePath: 'src/App.tsx',
+      sourceExcerpt: '<button>Save</button>',
+    });
+    ledger.setTargetRuleEligibility({
+      analysisId: 'analysis-ai-assignment',
+      targetId: 'target-ai-assignment',
+      ruleId: 'BUTTON-PURPOSE-CLARITY',
+      status: 'eligible',
+    });
+    ledger.setTargetRuleEligibility({
+      analysisId: 'analysis-ai-assignment',
+      targetId: 'target-ai-assignment',
+      ruleId: 'BUTTON-NAME-AMBIGUITY',
+      status: 'eligible',
+    });
+    ledger.createAiTargetJob({
+      aiJobId: 'ai-assignment-job',
+      analysisId: 'analysis-ai-assignment',
+      targetId: 'target-ai-assignment',
+      ruleIds: ['BUTTON-PURPOSE-CLARITY', 'BUTTON-NAME-AMBIGUITY'],
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-120b',
+      requestPayload: {},
+    });
+    ledger.claimAiTargetJob(
+      'ai-assignment-job',
+      'central-dispatch',
+      'attempt-assignment',
+      'fence-assignment',
+      'groq',
+      'openai/gpt-oss-120b',
+    );
+    const headers = {
+      authorization: `Bearer ${'t'.repeat(32)}`,
+      'content-type': 'application/json',
+    };
+    const assignmentBody = {
+      workerInstanceId: 'ai-worker-1',
+      attemptId: 'attempt-assignment',
+      fencingToken: 'fence-assignment',
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-120b',
+    };
+    const work = await fetch(
+      `${baseUrl}/api/internal/work/ai-target/ai-assignment-job`,
+      { method: 'POST', headers, body: JSON.stringify(assignmentBody) },
+    );
+
+    expect(work.status).toBe(200);
+    await expect(work.json()).resolves.toMatchObject({
+      aiJobId: 'ai-assignment-job',
+      targetId: 'target-ai-assignment',
+      request: {},
+    });
+    const outcome = ledger.getDistributedAiOutcomeRecords(
+      'analysis-ai-assignment',
+    )[0];
+    expect(outcome).toMatchObject({
+      attemptCount: 1,
+      attemptedModelIds: ['openai/gpt-oss-120b'],
+    });
+
+    const duplicate = await fetch(
+      `${baseUrl}/api/internal/work/ai-target/ai-assignment-job`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...assignmentBody,
+          workerInstanceId: 'ai-worker-2',
+        }),
+      },
+    );
+    expect(duplicate.status).toBe(409);
+    expect(ledger.getAiTargetJobPayload('ai-assignment-job')?.status).toBe('in_progress');
+
+    const completion = {
+      targetId: 'target-ai-assignment',
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-120b',
+      results: ['BUTTON-PURPOSE-CLARITY', 'BUTTON-NAME-AMBIGUITY'].map((ruleId) => ({
+        targetId: 'target-ai-assignment',
+        ruleId,
+        status: 'insufficient_context',
+        explanation: 'Insufficient context: deterministic fake-provider result.',
+        evidenceRefs: [],
+        providerId: 'groq',
+        modelId: 'openai/gpt-oss-120b',
+      })),
+    };
+    const result = await fetch(
+      `${baseUrl}/api/internal/results/ai-target/ai-assignment-job`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...assignmentBody,
+          completion: { status: 'complete', text: JSON.stringify(completion) },
+        }),
+      },
+    );
+
+    expect(result.status).toBe(200);
+    expect(ledger.getAiTargetJobPayload('ai-assignment-job')?.status).toBe('succeeded');
+    expect(ledger.getTargetAssessmentStatus('ai-assignment-job')).toBe('insufficient_context');
+    expect(ledger.getDistributedAiOutcomeRecords('analysis-ai-assignment')[0]?.results)
+      .toHaveLength(2);
+
+    ledger.close();
+    ledger = new BatchLedger({
+      filePath: join(temporaryDirectory, 'ledger.sqlite'),
+    });
+    const recovered = ledger.getDistributedAiOutcomeRecords(
+      'analysis-ai-assignment',
+    )[0];
+    expect(recovered).toMatchObject({
+      jobId: 'ai-assignment-job',
+      status: 'succeeded',
+      attemptCount: 1,
+      attemptedModelIds: ['openai/gpt-oss-120b'],
+      results: [
+        { ruleId: 'BUTTON-NAME-AMBIGUITY', status: 'insufficient_context' },
+        { ruleId: 'BUTTON-PURPOSE-CLARITY', status: 'insufficient_context' },
+      ],
+    });
+    expect(ledger.getTargetAssessmentStatus('ai-assignment-job'))
+      .toBe('insufficient_context');
   });
 });

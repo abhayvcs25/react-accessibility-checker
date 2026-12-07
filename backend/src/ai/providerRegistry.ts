@@ -1,5 +1,6 @@
 import {
   MODEL_CANDIDATES,
+  getConfiguredEligibleModels,
   getProviderCredentials,
   isModelEligible,
   requireEligibleModel,
@@ -51,9 +52,7 @@ export function parseWorkerModelCapabilities(
 ): readonly CandidateModelId[] {
   const configured = value?.trim();
   if (!configured) {
-    return Object.values(MODEL_CANDIDATES)
-      .filter((candidate) => isModelEligible(candidate.modelId))
-      .map((candidate) => candidate.modelId);
+    return getConfiguredEligibleModels(environment).map((model) => model.modelId);
   }
   const modelIds = configured
     .split(',')

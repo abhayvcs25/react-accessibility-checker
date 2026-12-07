@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import { analyzeProject } from '../services/projectAnalyzer.js';
+import {
+  analyzeProject,
+  type BareIbmScanner,
+} from '../services/projectAnalyzer.js';
 import { parseProjectMultipart } from './projectMultipart.js';
 import { UpstreamError } from '../errors.js';
 import type { AssessmentMode } from '../runtime/assessmentMode.js';
@@ -9,6 +12,7 @@ import type { DistributedProjectAnalysis } from '../services/distributedProjectA
 export interface AnalyzeProjectRouterOptions {
   assessmentMode?: AssessmentMode;
   distributedAnalysis?: DistributedProjectAnalysis | null;
+  scanner?: BareIbmScanner;
 }
 
 export function createAnalyzeProjectRouter(
@@ -47,7 +51,7 @@ export function createAnalyzeProjectRouter(
           return;
         }
 
-        const result = await analyzeProject(parts, projectLabel);
+        const result = await analyzeProject(parts, projectLabel, options.scanner);
         console.log(
           `[analyze-project] Completed IBM project scan: ${result.ibm.scanCount} scanned, status=${result.ibm.status}, totalIssues=${result.ibm.summary.total}`,
         );

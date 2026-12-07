@@ -232,14 +232,14 @@ describe('mocked file-to-report acceptance', () => {
     ]);
   }
 
-  it('keeps an IBM-only upload idle when all catalog candidates are blocked', async () => {
+  it('keeps an IBM-only upload idle when contextual AI is opted out', async () => {
     const report = await acceptedReport([]);
     expectIbmUnchanged(report);
     expect(report.advisoryReport.status).toBe('not_run');
     expect(report.advisoryReport.models).toHaveLength(23);
     expect(
       report.advisoryReport.models.every(
-        (model) => model.eligibility === 'blocked_unverified',
+        (model) => model.eligibility === 'eligible' && model.status === 'not_run',
       ),
     ).toBe(true);
     expect(mocks.runContextualAssessmentJobs).toHaveBeenCalledWith(
@@ -258,7 +258,7 @@ describe('mocked file-to-report acceptance', () => {
     );
   });
 
-  it('renders isolated mock outcomes and blocked catalog candidates distinctly', async () => {
+  it('renders isolated mock outcomes separately from eligible catalog candidates', async () => {
     const report = await acceptedReport(
       candidateModels.map((_model, index) => outcome(index)),
     );
@@ -271,7 +271,7 @@ describe('mocked file-to-report acceptance', () => {
           expect.objectContaining({
             modelId,
             status: 'completed',
-            eligibility: 'blocked_unverified',
+            eligibility: 'eligible',
             validatedCount: 1,
           }),
         ),

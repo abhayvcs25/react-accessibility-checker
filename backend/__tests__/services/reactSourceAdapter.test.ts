@@ -16,7 +16,7 @@ describe('adaptReactSourceSnapshot', () => {
     if (adapted.status !== 'ready') return;
 
     const unit = adapted.input.units.find(
-      (candidate) => candidate.ruleId === 'BUTTON-PURPOSE-CLARITY',
+      (candidate) => candidate.rules?.includes('BUTTON-PURPOSE-CLARITY'),
     );
     expect(unit).toBeDefined();
     expect(unit?.sourceLanguage).toBe('tsx');
@@ -49,7 +49,7 @@ describe('adaptReactSourceSnapshot', () => {
     if (adapted.status !== 'ready') return;
 
     const unit = adapted.input.units.find(
-      (candidate) => candidate.ruleId === 'FORM-LABEL-AMBIGUITY',
+      (candidate) => candidate.rules?.includes('FORM-LABEL-AMBIGUITY'),
     );
     expect(unit).toBeDefined();
     const labelledBy = unit?.relationships.filter(

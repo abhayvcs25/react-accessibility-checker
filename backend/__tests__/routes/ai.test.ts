@@ -146,22 +146,22 @@ describe('AI status routes during provider migration', () => {
       ).toMatchObject([
         {
           modelId: 'nvidia/nemotron-3.5-bolt',
-          eligibility: 'blocked_unverified',
-          operatorEnabled: false,
+          eligibility: 'eligible',
+          operatorEnabled: true,
           verificationStatus: 'verified',
           runtimeVerificationStatus: 'verified',
         },
         {
           modelId: 'nvidia/nemotron-3-ultra-550b',
-          eligibility: 'blocked_unverified',
-          operatorEnabled: false,
+          eligibility: 'eligible',
+          operatorEnabled: true,
           verificationStatus: 'verified',
           runtimeVerificationStatus: 'verified',
         },
         {
           modelId: 'nvidia/nemotron-3-super-120b',
-          eligibility: 'blocked_unverified',
-          operatorEnabled: false,
+          eligibility: 'eligible',
+          operatorEnabled: true,
           verificationStatus: 'verified',
           runtimeVerificationStatus: 'verified',
         },

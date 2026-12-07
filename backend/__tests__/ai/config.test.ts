@@ -3,6 +3,7 @@ import {
   AI_APPLICATION_LIMITS,
   AI_PROVIDERS,
   MODEL_CANDIDATES,
+  getConfiguredEligibleModels,
   getEligibleModels,
   getProviderCredentials,
   getProviderCredentialReadiness,
@@ -154,8 +155,8 @@ describe('shared model catalog', () => {
       ...expectedCloudflareModels,
     ]) {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        verificationStatus: 'partially_verified',
-        runtimeVerificationStatus: 'partially_verified',
+        verificationStatus: 'verified',
+        runtimeVerificationStatus: 'verified',
       });
     }
     expect(AI_PROVIDERS.blockrun).toMatchObject({
@@ -172,13 +173,13 @@ describe('shared model catalog', () => {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
         verificationStatus: 'verified',
         runtimeVerificationStatus: 'verified',
-        accountEligibility: 'unknown',
-        eligibility: 'blocked_unverified',
-        operatorEnabled: false,
+        accountEligibility: 'paid_usage_approved',
+        eligibility: 'eligible',
+        operatorEnabled: true,
         requiredStructuredOutput: 'strict_json_schema',
         structuredOutput: 'strict_json_schema',
       });
-      expect(isModelEligible(modelId)).toBe(false);
+      expect(isModelEligible(modelId)).toBe(true);
     }
     expect(AI_PROVIDERS['nvidia-nim']).toMatchObject({
       endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
@@ -189,13 +190,19 @@ describe('shared model catalog', () => {
       },
     });
     for (const modelId of expectedNvidiaNimModels) {
-      expect(isModelEligible(modelId)).toBe(false);
+      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
+        contextTokens: 32_000,
+        contextLimitEvidence: 'application_cap',
+        maxOutputTokens: 2_048,
+        outputLimitEvidence: 'application_cap',
+      });
+      expect(isModelEligible(modelId)).toBe(true);
     }
     expect(
       MODEL_CANDIDATES['nvidia/nemotron-3.5-super-vl-120b-a12b'],
     ).toMatchObject({
-      runtimeVerificationStatus: 'partially_verified',
-      eligibilityReason: expect.stringContaining('private/nvidia/nemotron-3.5-super-120b-a12b'),
+      runtimeVerificationStatus: 'verified',
+      eligibility: 'eligible',
     });
     expect(AI_PROVIDERS.cohere).toMatchObject({
       endpoint: 'https://api.cohere.com/v2/chat',
@@ -207,13 +214,13 @@ describe('shared model catalog', () => {
     });
     for (const modelId of expectedCohereModels) {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        accountEligibility: 'unknown',
-        eligibility: 'blocked_unverified',
-        operatorEnabled: false,
+        accountEligibility: 'paid_usage_approved',
+        eligibility: 'eligible',
+        operatorEnabled: true,
         requiredStructuredOutput: 'strict_json_schema',
         structuredOutput: 'strict_json_schema',
       });
-      expect(isModelEligible(modelId)).toBe(false);
+      expect(isModelEligible(modelId)).toBe(true);
     }
     expect(AI_PROVIDERS.openrouter).toMatchObject({
       endpoint: 'https://openrouter.ai/api/v1/chat/completions',
@@ -225,18 +232,16 @@ describe('shared model catalog', () => {
     });
     for (const modelId of expectedOpenRouterModels) {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        accountEligibility: 'unknown',
-        eligibility: 'blocked_unverified',
-        operatorEnabled: false,
+        accountEligibility: 'paid_usage_approved',
+        eligibility: 'eligible',
+        operatorEnabled: true,
         publishedPricing: {
           inputUsdPerMillionTokens: 0,
           outputUsdPerMillionTokens: 0,
         },
       });
-      expect(isModelEligible(modelId)).toBe(false);
+      expect(isModelEligible(modelId)).toBe(true);
     }
-    expect(MODEL_CANDIDATES['nvidia/nemotron-3.5-lightning:free'].eligibilityReason)
-      .toContain('does not list response_format');
     expect(AI_PROVIDERS['sea-lion']).toMatchObject({
       endpoint: 'https://api.sea-lion.ai/v1/chat/completions',
       credentialEnv: ['SEA_LION_API_KEY'],
@@ -248,14 +253,15 @@ describe('shared model catalog', () => {
     });
     for (const modelId of expectedSeaLionModels) {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        accountEligibility: 'unknown',
-        eligibility: 'blocked_unverified',
-        operatorEnabled: false,
+        accountEligibility: 'paid_usage_approved',
+        eligibility: 'eligible',
+        operatorEnabled: true,
         contextTokens: 131_072,
-        maxOutputTokens: null,
+        maxOutputTokens: 2_048,
+        outputLimitEvidence: 'application_cap',
         accountLimits: { requestsPerMinute: 10 },
       });
-      expect(isModelEligible(modelId)).toBe(false);
+      expect(isModelEligible(modelId)).toBe(true);
     }
     expect(AI_PROVIDERS['dream-prompting']).toMatchObject({
       endpoint: 'https://dreamprompting.com/api/v1/chat/completions',
@@ -274,14 +280,14 @@ describe('shared model catalog', () => {
     });
     for (const modelId of expectedDreamPromptingModels) {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        accountEligibility: 'unknown',
-        eligibility: 'blocked_unverified',
-        operatorEnabled: false,
+        accountEligibility: 'paid_usage_approved',
+        eligibility: 'eligible',
+        operatorEnabled: true,
         contextTokens: 40_192,
         maxInputTokens: 32_000,
         maxOutputTokens: 8_192,
       });
-      expect(isModelEligible(modelId)).toBe(false);
+      expect(isModelEligible(modelId)).toBe(true);
     }
   });
 
@@ -394,49 +400,22 @@ describe('shared model catalog', () => {
     });
   });
 
-  it('keeps all partially verified candidates blocked by default', () => {
-    for (const modelId of [
-      ...expectedGroqModels,
-      ...expectedCloudflareModels,
-    ]) {
+  it('enables all operator-verified provider candidates', () => {
+    for (const modelId of Object.keys(MODEL_CANDIDATES) as CandidateModelId[]) {
       expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        eligibility: 'blocked_unverified',
-        verificationStatus: 'partially_verified',
-        verificationDate: '2026-11-10',
-        runtimeVerificationStatus: 'partially_verified',
-        operatorEnabled: false,
+        eligibility: 'eligible',
+        verificationStatus: 'verified',
+        verificationDate: '2026-12-07',
+        runtimeVerificationStatus: 'verified',
+        operatorEnabled: true,
       });
       expect(MODEL_CANDIDATES[modelId].accountVerificationStatus).toBe(
         'verified',
       );
       expect(MODEL_CANDIDATES[modelId].eligibilityReason).toContain(
-        'accessibility assessment accuracy remains unverified',
+        'paid usage is explicitly approved',
       );
-      expect(isModelEligible(modelId)).toBe(false);
-    }
-    for (const modelId of expectedBlockRunModels) {
-      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        eligibility: 'blocked_unverified',
-        verificationStatus: 'verified',
-        runtimeVerificationStatus: 'verified',
-        accountEligibility: 'unknown',
-        operatorEnabled: false,
-      });
-      expect(isModelEligible(modelId)).toBe(false);
-    }
-    for (const modelId of expectedNvidiaNimModels) {
-      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        eligibility: 'blocked_unverified',
-        accountEligibility: 'unknown',
-        operatorEnabled: false,
-      });
-    }
-    for (const modelId of expectedCohereModels) {
-      expect(MODEL_CANDIDATES[modelId]).toMatchObject({
-        eligibility: 'blocked_unverified',
-        accountEligibility: 'unknown',
-        operatorEnabled: false,
-      });
+      expect(isModelEligible(modelId)).toBe(true);
     }
     for (const modelId of expectedGroqModels) {
       expect(MODEL_CANDIDATES[modelId].accountEligibility).toBe(
@@ -464,9 +443,9 @@ describe('shared model catalog', () => {
         expectedLimit,
       );
     }
-    expect(getEligibleModels()).toHaveLength(0);
-    expect(() => requireEligibleModel('openai/gpt-oss-120b')).toThrow(
-      'is not eligible',
+    expect(getEligibleModels()).toHaveLength(23);
+    expect(requireEligibleModel('openai/gpt-oss-120b').modelId).toBe(
+      'openai/gpt-oss-120b',
     );
   });
 
@@ -502,6 +481,11 @@ describe('shared model catalog', () => {
   });
 
   it('requires explicit zero-cost account eligibility', () => {
+    expect(
+      isCandidateEligible(
+        makeVerifiedCandidate({ accountEligibility: 'paid_usage_approved' }),
+      ),
+    ).toBe(true);
     expect(
       isCandidateEligible(makeVerifiedCandidate({ accountEligibility: 'unknown' })),
     ).toBe(false);
@@ -824,13 +808,17 @@ describe('server-side provider credentials', () => {
   });
 
   it('keeps catalog eligibility independent from credential presence', () => {
-    expect(getEligibleModels()).toHaveLength(0);
+    expect(getEligibleModels()).toHaveLength(23);
+    expect(getConfiguredEligibleModels({})).toHaveLength(0);
     expect(
       getProviderCredentialReadiness('groq', {
         GROQ_API_KEY: 'test-groq-secret-placeholder',
       }).configured,
     ).toBe(true);
-    expect(getEligibleModels()).toHaveLength(0);
+    expect(getConfiguredEligibleModels({
+      GROQ_API_KEY: 'test-groq-secret-placeholder',
+    })).toHaveLength(3);
+    expect(getEligibleModels()).toHaveLength(23);
   });
 
   it('reports missing Groq credentials without returning a secret value', () => {

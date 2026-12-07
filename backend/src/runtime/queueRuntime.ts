@@ -33,6 +33,63 @@ export class SharedAiRedisQuota {
     await this.connection.del(`rac:ai:active:${providerId}:${modelId}`);
   }
 
+  async waitForProviderRequest(
+    providerId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (providerId !== 'sea-lion') return;
+
+    while (true) {
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error
+          ? signal.reason
+          : new Error('AI provider request was cancelled.');
+      }
+
+      const retryAfterMs = await this.connection.eval(
+        [
+          "local now = redis.call('TIME')",
+          'local nowMs = now[1] * 1000 + math.floor(now[2] / 1000)',
+          "redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs - 60000)",
+          "local count = redis.call('ZCARD', KEYS[1])",
+          'if count >= tonumber(ARGV[2]) then',
+          "  local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')",
+          '  return math.max(1, tonumber(oldest[2]) + 60000 - nowMs)',
+          'end',
+          "redis.call('ZADD', KEYS[1], nowMs, ARGV[1])",
+          "redis.call('PEXPIRE', KEYS[1], 60000)",
+          'return 0',
+        ].join('\n'),
+        1,
+        'rac:ai:requests:sea-lion',
+        randomUUID(),
+        10,
+      );
+      if (typeof retryAfterMs !== 'number' || !Number.isSafeInteger(retryAfterMs)) {
+        throw new Error('SEA-LION shared request limiter returned an invalid result.');
+      }
+      if (retryAfterMs === 0) return;
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, retryAfterMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          reject(
+            signal?.reason instanceof Error
+              ? signal.reason
+              : new Error('AI provider request was cancelled.'),
+          );
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        if (signal?.aborted) onAbort();
+      });
+    }
+  }
+
   async close(): Promise<void> {
     await this.connection.quit();
   }
@@ -281,6 +338,11 @@ export async function runAiTargetWorker(
       };
       let quota: SharedAiRedisQuota | undefined;
       let quotaReserved = false;
+      let workAccepted = false;
+      let heartbeatTimer: NodeJS.Timeout | undefined;
+      let heartbeatTask: Promise<void> | null = null;
+      let heartbeatError: Error | undefined;
+      const providerAbort = new AbortController();
       try {
         const workResponse = await fetch(
           `${options.backendUrl}/api/internal/work/ai-target/${encodeURIComponent(payload.aiJobId)}`,
@@ -299,11 +361,56 @@ export async function runAiTargetWorker(
         if (!workResponse.ok) {
           throw new Error(`AI target fetch failed with HTTP ${workResponse.status}.`);
         }
+        workAccepted = true;
         const work = await workResponse.json() as {
           request: ProviderRequest;
           providerId: string;
           modelId: string;
+          attemptId: string;
+          fencingToken: string;
+          leaseTtlMs: number;
         };
+        if (
+          typeof work.attemptId !== 'string' ||
+          typeof work.fencingToken !== 'string' ||
+          !Number.isSafeInteger(work.leaseTtlMs) ||
+          work.leaseTtlMs < 1_000
+        ) {
+          throw new Error('AI target work response is missing its lease assignment.');
+        }
+        const renewLease = async (): Promise<void> => {
+          try {
+            const response = await fetch(
+              `${options.backendUrl}/api/internal/work/ai-target/${encodeURIComponent(payload.aiJobId)}/lease`,
+              {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  workerInstanceId: options.workerInstanceId,
+                  attemptId: work.attemptId,
+                  fencingToken: work.fencingToken,
+                }),
+                signal: AbortSignal.timeout(Math.max(1_000, Math.floor(work.leaseTtlMs / 3))),
+              },
+            );
+            if (!response.ok) {
+              throw new Error(`AI target lease renewal failed with HTTP ${response.status}.`);
+            }
+          } catch (error) {
+            heartbeatError = error instanceof Error
+              ? error
+              : new Error('AI target lease renewal failed.');
+            providerAbort.abort(heartbeatError);
+          }
+        };
+        heartbeatTimer = setInterval(() => {
+          if (!heartbeatTask && !heartbeatError) {
+            heartbeatTask = renewLease().finally(() => {
+              heartbeatTask = null;
+            });
+          }
+        }, Math.max(250, Math.floor(work.leaseTtlMs / 3)));
+        heartbeatTimer.unref();
         if (!options.aiModelCapabilities?.includes(work.modelId as CandidateModelId)) {
           throw new Error(`This AI worker cannot route model ${work.modelId}.`);
         }
@@ -325,7 +432,18 @@ export async function runAiTargetWorker(
           throw new Error(`Shared AI quota lease is already active for ${work.modelId}.`);
         }
 
-        const completion = await adapter.complete(work.request);
+        await quota.waitForProviderRequest(work.providerId, providerAbort.signal);
+        if (heartbeatError) throw heartbeatError;
+        const completion = await adapter.complete({
+          ...work.request,
+          signal: providerAbort.signal,
+        });
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = undefined;
+        }
+        if (heartbeatTask) await heartbeatTask;
+        if (heartbeatError) throw heartbeatError;
         const submission = await fetch(
           `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
           {
@@ -346,39 +464,43 @@ export async function runAiTargetWorker(
         }
         return { accepted: true };
       } catch (error) {
-        try {
-          const submission = await fetch(
-            `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
-            {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                workerInstanceId: options.workerInstanceId,
-                attemptId: payload.attemptId,
-                fencingToken: payload.fencingToken,
-                providerId: payload.providerId,
-                modelId: payload.modelId,
-                error: error instanceof Error
-                  ? { name: error.name, message: error.message }
-                  : { name: 'Error', message: 'AI provider request failed.' },
-              }),
-            },
-          );
-          if (!submission.ok) {
-            throw new Error(`AI target failure submission failed with HTTP ${submission.status}.`);
+        if (workAccepted) {
+          try {
+            const submission = await fetch(
+              `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
+              {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  workerInstanceId: options.workerInstanceId,
+                  attemptId: payload.attemptId,
+                  fencingToken: payload.fencingToken,
+                  providerId: payload.providerId,
+                  modelId: payload.modelId,
+                  error: error instanceof Error
+                    ? { name: error.name, message: error.message }
+                    : { name: 'Error', message: 'AI provider request failed.' },
+                }),
+              },
+            );
+            if (!submission.ok) {
+              throw new Error(`AI target failure submission failed with HTTP ${submission.status}.`);
+            }
+          } catch (submissionError) {
+            logger.error(
+              { workerInstanceId: options.workerInstanceId, aiJobId: payload.aiJobId },
+              `Could not persist AI target failure: ${
+                submissionError instanceof Error
+                  ? submissionError.message
+                  : String(submissionError)
+              }`,
+            );
           }
-        } catch (submissionError) {
-          logger.error(
-            { workerInstanceId: options.workerInstanceId, aiJobId: payload.aiJobId },
-            `Could not persist AI target failure: ${
-              submissionError instanceof Error
-                ? submissionError.message
-                : String(submissionError)
-            }`,
-          );
         }
         throw error;
       } finally {
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+        if (heartbeatTask) await heartbeatTask;
         if (quota) {
           try {
             if (quotaReserved) {
