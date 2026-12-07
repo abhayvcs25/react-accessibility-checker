@@ -956,6 +956,50 @@
     animation-iteration-count: 1 !important;
   }
 
+  .distributed-progress {
+    margin: var(--design-space-4) 0;
+    padding: var(--design-space-4);
+    border: var(--design-border-width) solid var(--design-color-border);
+    background: var(--design-color-surface);
+    box-shadow: var(--design-shadow-hard);
+  }
+
+  .distributed-progress h3,
+  .distributed-progress-meter h4 {
+    margin: 0;
+    color: var(--design-color-ink);
+  }
+
+  .distributed-progress > p,
+  .distributed-progress-meter > p {
+    color: var(--design-color-muted);
+    line-height: 1.5;
+  }
+
+  .distributed-progress-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: var(--design-space-3);
+  }
+
+  .distributed-progress-meter {
+    min-width: 0;
+    padding: var(--design-space-3);
+    border: 1px solid var(--design-color-border);
+    background: var(--design-color-background);
+  }
+
+  .distributed-progress-meter progress {
+    width: 100%;
+    height: 14px;
+    margin-top: var(--design-space-3);
+    accent-color: var(--design-color-accent);
+  }
+
+  .distributed-target-counts {
+    overflow-wrap: anywhere;
+  }
+
   .loading-indicator {
     animation: none;
   }

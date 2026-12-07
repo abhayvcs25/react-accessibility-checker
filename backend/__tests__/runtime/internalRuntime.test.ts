@@ -169,4 +169,68 @@ describe('internal runtime transport', () => {
     });
     expect(duplicate.status).toBe(409);
   });
+
+  it('persists AI worker failures as terminal job outcomes', async () => {
+    ledger.createAnalysis({
+      analysisId: 'analysis-ai',
+      projectId: 'project-ai',
+      mode: 'distributed',
+      targetCeiling: 100,
+    });
+    ledger.createTarget({
+      targetId: 'target-ai',
+      analysisId: 'analysis-ai',
+      projectId: 'project-target',
+      targetKind: 'button',
+      filePath: 'src/App.tsx',
+      startLine: 1,
+      startColumn: 1,
+      endLine: 1,
+      endColumn: 20,
+      sourceExcerpt: '<button>Save</button>',
+    });
+    ledger.setTargetRuleEligibility({
+      analysisId: 'analysis-ai',
+      targetId: 'target-ai',
+      ruleId: 'BUTTON-PURPOSE-CLARITY',
+      status: 'eligible',
+    });
+    ledger.createAiTargetJob({
+      aiJobId: 'ai-job',
+      analysisId: 'analysis-ai',
+      targetId: 'target-ai',
+      ruleIds: ['BUTTON-PURPOSE-CLARITY'],
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-120b',
+      requestPayload: {},
+    });
+    ledger.claimAiTargetJob(
+      'ai-job',
+      'central-dispatch',
+      'attempt-ai',
+      'fence-ai',
+      'groq',
+      'openai/gpt-oss-120b',
+    );
+
+    const response = await fetch(`${baseUrl}/api/internal/results/ai-target/ai-job`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${'t'.repeat(32)}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        workerInstanceId: 'ai-worker-1',
+        attemptId: 'attempt-ai',
+        fencingToken: 'fence-ai',
+        providerId: 'groq',
+        modelId: 'openai/gpt-oss-120b',
+        error: { name: 'Error', message: 'Provider request failed.' },
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(ledger.getAiTargetJobPayload('ai-job')?.status).toBe('failed');
+    expect(ledger.getDistributedJobCounts('analysis-ai').ai.failed).toBe(1);
+  });
 });

@@ -15,7 +15,7 @@ import {
 
 export type { JsonValue } from './assessmentValidation.js';
 
-const LEDGER_SCHEMA_VERSION = 4;
+const LEDGER_SCHEMA_VERSION = 5;
 const DEFAULT_RETENTION_DAYS = 7;
 const DEFAULT_ATTEMPT_LEASE_MS = 120_000;
 const MAX_NORMALIZED_RESULT_BYTES = 1_000_000;
@@ -79,6 +79,45 @@ export interface AnalysisRecord {
   createdAt: number;
   updatedAt: number;
   completedAt: number | null;
+}
+
+export interface DistributedJobCounts {
+  ibm: {
+    total: number;
+    queued: number;
+    running: number;
+    completed: number;
+    failed: number;
+    skipped: number;
+  };
+  ai: {
+    total: number;
+    queued: number;
+    running: number;
+    completed: number;
+    failed: number;
+    insufficientContext: number;
+  };
+}
+
+export interface DistributedAiOutcomeRecord {
+  jobId: string;
+  projectId: string;
+  targetId: string;
+  providerId: AiProviderId;
+  modelId: CandidateModelId;
+  status: string;
+  attemptCount: number;
+  attemptedModelIds: string[];
+  requestPayload: JsonValue | null;
+  ruleIds: string[];
+  results: Array<{
+    ruleId: string;
+    status: TargetRuleResultInput['status'];
+    explanation: string;
+    evidenceRefIds: string[];
+    confidence: number | null;
+  }>;
 }
 
 export interface CreateArtifactInput {
@@ -869,6 +908,19 @@ export class BatchLedger {
     }
   }
 
+  private migrateVersion4To5(): void {
+    this.transaction(() => {
+      this.database.exec(`
+        CREATE TABLE IF NOT EXISTS distributed_analysis_reports (
+          analysis_id TEXT PRIMARY KEY REFERENCES distributed_analyses(analysis_id) ON DELETE CASCADE,
+          report_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        ) STRICT;
+        PRAGMA user_version = 5;
+      `);
+    });
+  }
+
   private initializeSchema(existingFile: boolean): void {
     const versionRow = this.database
       .prepare('PRAGMA user_version;')
@@ -877,8 +929,13 @@ export class BatchLedger {
     if (version === LEDGER_SCHEMA_VERSION) {
       return;
     }
+    if (version === 4) {
+      this.migrateVersion4To5();
+      return;
+    }
     if (version === 3) {
       this.migrateVersion3To4();
+      this.migrateVersion4To5();
       return;
     }
     if (version === 1) {
@@ -914,11 +971,13 @@ export class BatchLedger {
       });
       this.initializePhase2Schema();
       this.migrateVersion3To4();
+      this.migrateVersion4To5();
       return;
     }
     if (version === 2) {
       this.initializePhase2Schema();
       this.migrateVersion3To4();
+      this.migrateVersion4To5();
       return;
     }
     if (version !== 0) {
@@ -1063,6 +1122,7 @@ export class BatchLedger {
       this.database.exec('PRAGMA user_version = 2;');
     });
     this.initializePhase2Schema();
+    this.migrateVersion4To5();
   }
 
   createAnalysis(input: CreateAnalysisInput): AnalysisRecord {
@@ -1138,6 +1198,188 @@ export class BatchLedger {
       updatedAt: toNumber(row.updated_at),
       completedAt: toNullableNumber(row.completed_at),
     };
+  }
+
+  setAnalysisStatus(
+    analysisId: string,
+    status: AnalysisRecord['status'],
+    completed = false,
+  ): void {
+    requiredText(analysisId, 'analysisId');
+    const now = Date.now();
+    const result = this.database.prepare(`
+      UPDATE distributed_analyses
+      SET status = ?, updated_at = ?, completed_at = ?
+      WHERE analysis_id = ?;
+    `).run(status, now, completed ? now : null, analysisId);
+    if (result.changes !== 1) throw new Error('The analysis was not found.');
+  }
+
+  saveDistributedAnalysisReport(
+    analysisId: string,
+    report: JsonValue,
+  ): void {
+    requiredText(analysisId, 'analysisId');
+    if (!this.getAnalysis(analysisId)) throw new Error('The analysis was not found.');
+    this.database.prepare(`
+      INSERT INTO distributed_analysis_reports (analysis_id, report_json, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(analysis_id) DO UPDATE SET
+        report_json = excluded.report_json,
+        updated_at = excluded.updated_at;
+    `).run(analysisId, serializeCanonical(report), Date.now());
+  }
+
+  getDistributedAnalysisReport(analysisId: string): JsonValue | null {
+    requiredText(analysisId, 'analysisId');
+    const row = this.database.prepare(`
+      SELECT report_json FROM distributed_analysis_reports WHERE analysis_id = ?;
+    `).get(analysisId) as DatabaseRow | undefined;
+    return row ? JSON.parse(toText(row.report_json)) as JsonValue : null;
+  }
+
+  getDistributedJobCounts(analysisId: string): DistributedJobCounts {
+    requiredText(analysisId, 'analysisId');
+    const artifactRows = this.database.prepare(`
+      SELECT ibm_status AS status, COUNT(*) AS count
+      FROM analysis_artifacts
+      WHERE analysis_id = ?
+      GROUP BY ibm_status;
+    `).all(analysisId) as DatabaseRow[];
+    const ibmJobRows = this.database.prepare(`
+      SELECT status, COUNT(*) AS count
+      FROM ibm_artifact_jobs
+      WHERE analysis_id = ?
+      GROUP BY status;
+    `).all(analysisId) as DatabaseRow[];
+    const aiJobRows = this.database.prepare(`
+      SELECT status, COUNT(*) AS count
+      FROM ai_target_jobs
+      WHERE analysis_id = ?
+      GROUP BY status;
+    `).all(analysisId) as DatabaseRow[];
+    const insufficientContextRow = this.database.prepare(`
+      SELECT COUNT(*) AS count
+      FROM target_rule_results r
+      JOIN ai_target_jobs j ON j.ai_job_id = r.ai_job_id
+      WHERE j.analysis_id = ? AND r.status = 'insufficient_context';
+    `).get(analysisId) as DatabaseRow;
+    const countsByStatus = (rows: DatabaseRow[]) =>
+      new Map(rows.map((row) => [toText(row.status), toNumber(row.count)]));
+    const artifactCounts = countsByStatus(artifactRows);
+    const ibmJobs = countsByStatus(ibmJobRows);
+    const aiJobs = countsByStatus(aiJobRows);
+    const ibmCompleted = (ibmJobs.get('succeeded') ?? 0) +
+      (ibmJobs.get('partial') ?? 0);
+    return {
+      ibm: {
+        total: [...artifactCounts.values()].reduce((sum, count) => sum + count, 0),
+        queued: ibmJobs.get('queued') ?? 0,
+        running: ibmJobs.get('in_progress') ?? 0,
+        completed: ibmCompleted,
+        failed: ibmJobs.get('failed') ?? 0,
+        skipped: artifactCounts.get('not_scanned') ?? 0,
+      },
+      ai: {
+        total: [...aiJobs.values()].reduce((sum, count) => sum + count, 0),
+        queued: aiJobs.get('queued') ?? 0,
+        running: aiJobs.get('in_progress') ?? 0,
+        completed: (aiJobs.get('succeeded') ?? 0) +
+          (aiJobs.get('partial') ?? 0) +
+          (aiJobs.get('cannot_be_assessed') ?? 0),
+        failed: aiJobs.get('failed') ?? 0,
+        insufficientContext: toNumber(insufficientContextRow.count),
+      },
+    };
+  }
+
+  setAnalysisTargetCounts(
+    analysisId: string,
+    extractedTargetCount: number,
+    eligibleTargetCount: number,
+  ): void {
+    requiredText(analysisId, 'analysisId');
+    for (const [name, value] of [
+      ['extractedTargetCount', extractedTargetCount],
+      ['eligibleTargetCount', eligibleTargetCount],
+    ] as const) {
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new RangeError(`${name} must be a non-negative integer.`);
+      }
+    }
+    const result = this.database.prepare(`
+      UPDATE distributed_analyses
+      SET extracted_target_count = ?, eligible_target_count = ?, updated_at = ?
+      WHERE analysis_id = ?;
+    `).run(extractedTargetCount, eligibleTargetCount, Date.now(), analysisId);
+    if (result.changes !== 1) throw new Error('The analysis was not found.');
+  }
+
+  getDistributedAiOutcomeRecords(
+    analysisId: string,
+  ): DistributedAiOutcomeRecord[] {
+    requiredText(analysisId, 'analysisId');
+    const jobRows = this.database.prepare(`
+      SELECT j.ai_job_id, j.target_id, j.status, j.attempt_count,
+             j.attempt_models_json, j.provider_id, j.model_id,
+             j.request_payload_json, t.project_id
+      FROM ai_target_jobs j
+      JOIN analysis_targets t ON t.target_id = j.target_id
+      WHERE j.analysis_id = ?
+      ORDER BY j.created_at, j.ai_job_id;
+    `).all(analysisId) as DatabaseRow[];
+    return jobRows.map((job) => {
+      const requestText = toNullableText(job.request_payload_json);
+      const ruleIds = (this.database.prepare(`
+        SELECT rule_id FROM target_rule_eligibility
+        WHERE target_id = ? AND status = 'eligible'
+        ORDER BY rule_id;
+      `).all(toText(job.target_id)) as DatabaseRow[])
+        .map((row) => toText(row.rule_id));
+      const attemptedModelIds = JSON.parse(
+        toText(job.attempt_models_json),
+      ) as unknown;
+      if (!Array.isArray(attemptedModelIds) ||
+          !attemptedModelIds.every((modelId) => typeof modelId === 'string')) {
+        throw new Error('Stored AI target attempt model history is invalid.');
+      }
+      const resultRows = this.database.prepare(`
+        SELECT rule_id, status, explanation, evidence_ref_ids_json, confidence
+        FROM target_rule_results
+        WHERE ai_job_id = ?
+        ORDER BY rule_id;
+      `).all(toText(job.ai_job_id)) as DatabaseRow[];
+      return {
+        jobId: toText(job.ai_job_id),
+        projectId: toText(job.project_id),
+        targetId: toText(job.target_id),
+        providerId: toText(job.provider_id) as AiProviderId,
+        modelId: toText(job.model_id) as CandidateModelId,
+        status: toText(job.status),
+        attemptCount: toNumber(job.attempt_count),
+        attemptedModelIds,
+        requestPayload: requestText
+          ? JSON.parse(requestText) as JsonValue
+          : null,
+        ruleIds,
+        results: resultRows.map((result) => {
+          const evidenceRefs = JSON.parse(
+            toText(result.evidence_ref_ids_json),
+          ) as unknown;
+          if (!Array.isArray(evidenceRefs) ||
+              !evidenceRefs.every((value) => typeof value === 'string')) {
+            throw new Error('Stored AI evidence references are invalid.');
+          }
+          return {
+            ruleId: toText(result.rule_id),
+            status: toText(result.status) as TargetRuleResultInput['status'],
+            explanation: toText(result.explanation),
+            evidenceRefIds: evidenceRefs,
+            confidence: toNullableNumber(result.confidence),
+          };
+        }),
+      };
+    });
   }
 
   createArtifact(input: CreateArtifactInput): void {
@@ -1354,6 +1596,96 @@ export class BatchLedger {
         WHERE ibm_job_id = ? AND status IN ('queued', 'in_progress');
       `).run(workerInstanceId, fencingToken, now + this.attemptLeaseMs, now, ibmJobId);
       if (claim.changes !== 1) throw new Error('The IBM artifact job claim failed.');
+      this.database.prepare(`
+        UPDATE analysis_artifacts
+        SET ibm_status = 'in_progress', updated_at = ?
+        WHERE artifact_id = (
+          SELECT artifact_id FROM ibm_artifact_jobs WHERE ibm_job_id = ?
+        );
+      `).run(now, ibmJobId);
+    });
+  }
+
+  recordIbmArtifactResult(
+    ibmJobId: string,
+    fencingToken: string,
+    status: 'succeeded' | 'failed',
+    summary: JsonValue,
+    findings: readonly Omit<IbmFindingInput, 'ibmJobId' | 'artifactId'>[],
+  ): void {
+    requiredText(ibmJobId, 'ibmJobId');
+    requiredText(fencingToken, 'fencingToken');
+    this.transaction(() => {
+      const row = this.database.prepare(`
+        SELECT j.status, j.fencing_token, j.artifact_id
+        FROM ibm_artifact_jobs j WHERE j.ibm_job_id = ?;
+      `).get(ibmJobId) as DatabaseRow | undefined;
+      if (!row) throw new Error('The IBM artifact job was not found.');
+      if (toText(row.status) !== 'in_progress') {
+        throw new Error('The IBM artifact job is not in progress.');
+      }
+      if (toNullableText(row.fencing_token) !== fencingToken) {
+        throw new Error('The IBM artifact job fencing token is stale.');
+      }
+      const artifactId = toText(row.artifact_id);
+      const now = Date.now();
+      for (const finding of findings) {
+        requiredText(finding.findingId, 'findingId');
+        requiredText(finding.ruleId, 'ruleId');
+        requiredText(finding.level, 'level');
+        this.database.prepare(`
+          INSERT INTO ibm_findings (
+            finding_id, ibm_job_id, artifact_id, rule_id, level, message,
+            dom_path, snippet, source_file, start_line, start_column,
+            end_line, end_column, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(ibm_job_id, finding_id) DO NOTHING;
+        `).run(
+          finding.findingId,
+          ibmJobId,
+          artifactId,
+          finding.ruleId,
+          finding.level,
+          finding.message ?? null,
+          finding.domPath ?? null,
+          finding.snippet ?? null,
+          finding.sourceFile ?? null,
+          finding.startLine ?? null,
+          finding.startColumn ?? null,
+          finding.endLine ?? null,
+          finding.endColumn ?? null,
+          now,
+        );
+      }
+      this.database.prepare(`
+        UPDATE ibm_artifact_jobs SET
+          status = ?,
+          summary_json = ?,
+          finding_count = (SELECT COUNT(*) FROM ibm_findings WHERE ibm_job_id = ?),
+          lease_expires_at = NULL,
+          completed_at = ?,
+          updated_at = ?
+        WHERE ibm_job_id = ?;
+      `).run(
+        status,
+        serializeCanonical(summary),
+        ibmJobId,
+        now,
+        now,
+        ibmJobId,
+      );
+      this.database.prepare(`
+        UPDATE analysis_artifacts SET
+          ibm_status = ?,
+          error_message = ?,
+          updated_at = ?
+        WHERE artifact_id = ?;
+      `).run(
+        status === 'failed' ? 'error' : 'scanned',
+        status === 'failed' ? 'IBM scan failed for this artifact.' : null,
+        now,
+        artifactId,
+      );
     });
   }
 

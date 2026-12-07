@@ -134,4 +134,187 @@ describe('project analysis flow', () => {
       expect(screen.getByRole('button', { name: 'Analyze project' })).toBeEnabled()
     })
   })
+
+  it('polls persisted artifact/target progress and renders a partial distributed report', async () => {
+      const accepted = {
+        analysisId: 'analysis-2',
+        statusUrl: '/api/analyses/analysis-2/status',
+        reportUrl: '/api/analyses/analysis-2/report',
+      }
+      const status = {
+        analysisId: 'analysis-2',
+        status: 'partial',
+        phase: 'completed',
+        counts: {
+          ibm: { total: 2, queued: 0, running: 0, completed: 1, failed: 1, skipped: 0 },
+          ai: { total: 0, queued: 0, running: 0, completed: 0, failed: 0, insufficientContext: 0 },
+        },
+        targets: {
+          extracted: 2,
+          eligible: 1,
+          completed: 0,
+          skipped: 1,
+          insufficientContext: 0,
+          technicallyFailed: 0,
+          ceiling: 100,
+        },
+        createdAt: 1,
+        updatedAt: 2,
+        completedAt: 2,
+      }
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (url.endsWith('/api/analyze-project')) {
+          return Promise.resolve({
+            ok: true,
+            status: 202,
+            json: async () => accepted,
+          })
+        }
+        if (url.endsWith('/status')) {
+          return Promise.resolve({ ok: true, status: 200, json: async () => status })
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => projectResponse(),
+        })
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      render(<App />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'React Project (folder)' }))
+      const folderInput = await screen.findByLabelText('React project folder')
+      const file = new File(['export const App = () => <main />'], 'App.tsx', {
+        type: 'text/plain',
+      })
+      Object.defineProperty(file, 'webkitRelativePath', { value: 'demo/src/App.tsx' })
+      fireEvent.change(folderInput, { target: { files: [file] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Analyze project' }))
+
+      expect(await screen.findByRole('heading', { name: 'Project analysis report' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Distributed analysis: partial' })).toBeInTheDocument()
+      expect(screen.getByText(/1 completed; 1 failed; 0 queued; 0 running/)).toBeInTheDocument()
+      expect(screen.getByText(/Targets: 2 extracted; 1 eligible; 0 completed; 1 not queued/)).toBeInTheDocument()
+      expect(screen.getByText('No jobs were queued.')).toBeInTheDocument()
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+  it('does not present an incomplete distributed final response as a completed report', async () => {
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (url.endsWith('/api/analyze-project')) {
+          return Promise.resolve({
+            ok: true,
+            status: 202,
+            json: async () => ({
+              analysisId: 'analysis-bad',
+              statusUrl: '/api/analyses/analysis-bad/status',
+              reportUrl: '/api/analyses/analysis-bad/report',
+            }),
+          })
+        }
+        if (url.endsWith('/status')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              analysisId: 'analysis-bad',
+              status: 'succeeded',
+              phase: 'completed',
+              counts: {
+                ibm: { total: 0, queued: 0, running: 0, completed: 0, failed: 0, skipped: 0 },
+                ai: { total: 0, queued: 0, running: 0, completed: 0, failed: 0, insufficientContext: 0 },
+              },
+              targets: {
+                extracted: 0,
+                eligible: 0,
+                completed: 0,
+                skipped: 0,
+                insufficientContext: 0,
+                technicallyFailed: 0,
+                ceiling: 100,
+              },
+              createdAt: 1,
+              updatedAt: 2,
+              completedAt: 2,
+            }),
+          })
+        }
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ ibm: {} }) })
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      render(<App />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'React Project (folder)' }))
+      const folderInput = await screen.findByLabelText('React project folder')
+      const file = new File(['export const App = () => <main />'], 'App.tsx', {
+        type: 'text/plain',
+      })
+      Object.defineProperty(file, 'webkitRelativePath', { value: 'demo/src/App.tsx' })
+      fireEvent.change(folderInput, { target: { files: [file] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Analyze project' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The final distributed report is incomplete and cannot be treated as complete.',
+      )
+      expect(screen.queryByRole('heading', { name: 'Project analysis report' })).not.toBeInTheDocument()
+  })
+
+  it('shows zero eligible AI targets without implying any advisory work ran', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith('/api/analyze-project')) {
+        return Promise.resolve({
+          ok: true,
+          status: 202,
+          json: async () => ({
+            analysisId: 'analysis-empty',
+            statusUrl: '/api/analyses/analysis-empty/status',
+            reportUrl: '/api/analyses/analysis-empty/report',
+          }),
+        })
+      }
+      if (url.endsWith('/status')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            analysisId: 'analysis-empty',
+            status: 'succeeded',
+            phase: 'completed',
+            counts: {
+              ibm: { total: 1, queued: 0, running: 0, completed: 1, failed: 0, skipped: 0 },
+              ai: { total: 0, queued: 0, running: 0, completed: 0, failed: 0, insufficientContext: 0 },
+            },
+            targets: {
+              extracted: 0,
+              eligible: 0,
+              completed: 0,
+              skipped: 0,
+              insufficientContext: 0,
+              technicallyFailed: 0,
+              ceiling: 100,
+            },
+            createdAt: 1,
+            updatedAt: 2,
+            completedAt: 2,
+          }),
+        })
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => projectResponse() })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<App />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'React Project (folder)' }))
+    const folderInput = await screen.findByLabelText('React project folder')
+    const file = new File(['export const App = () => <main />'], 'App.tsx', {
+      type: 'text/plain',
+    })
+    Object.defineProperty(file, 'webkitRelativePath', { value: 'demo/src/App.tsx' })
+    fireEvent.change(folderInput, { target: { files: [file] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Analyze project' }))
+
+    expect(await screen.findByRole('heading', { name: 'Project analysis report' })).toBeInTheDocument()
+    expect(screen.getByText(/Targets: 0 extracted; 0 eligible; 0 completed; 0 not queued/)).toBeInTheDocument()
+    expect(screen.getByText('No jobs were queued.')).toBeInTheDocument()
+  })
 })

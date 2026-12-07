@@ -33,6 +33,17 @@ Provider setup and verification are documented in [AI provider setup](docs/AI_PR
 [provider verification](docs/ai/SIX_MODEL_PROVIDER_VERIFICATION.md). Do not
 configure legacy model keys or enable billing as a workaround.
 
+## Project analysis lifecycle
+
+Local project analysis remains synchronous. When the backend runs with
+`ASSESSMENT_MODE=distributed`, `POST /api/analyze-project` accepts the upload
+with `202 Accepted` and returns an `analysisId`, `statusUrl`, and `reportUrl`.
+Poll the status URL for persisted IBM and contextual-target progress; fetch the
+report URL after the analysis reaches a terminal state. The final report keeps
+IBM findings separate from contextual model advice and identifies targets that
+were not assessed. `DISTRIBUTED_TARGET_CEILING` optionally caps contextual
+targets per analysis (default `100`, maximum `150`).
+
 From the `backend` directory, run `npm run dev`. Optional analysis logs can
 include snippets from the submitted HTML; set
 `$env:RAC_LOG_ANALYSIS = "0"` before startup to disable them.

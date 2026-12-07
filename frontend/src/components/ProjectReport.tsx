@@ -320,7 +320,7 @@ export function ProjectReport({
         <h3 className="results-section-title" id="project-coverage-title">Rule coverage</h3>
         {budget && (
           <p>
-            Scheduled {budget.scheduledCount} of {budget.maxUnits} units; {budget.notAssessedCount} unit(s) not assessed due to the request budget.
+            Scheduled {budget.scheduledCount} of {budget.maxUnits} units; {budget.notAssessedCount} unit(s) not assessed under the current analysis limits or configuration.
           </p>
         )}
         {ruleCoverage ? (

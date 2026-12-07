@@ -80,7 +80,7 @@ function normalizeDomPath(path: string): string {
     .join('/');
 }
 
-function matchSourceLocation(
+export function matchSourceLocation(
   domPath: string,
   sourceMapping: SourceMappingEntry[] | 'unavailable',
 ): ReactSourceLocation | undefined {

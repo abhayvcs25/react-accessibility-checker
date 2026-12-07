@@ -20,11 +20,86 @@ import {
   type ProjectIndex,
   type ProjectAnalyzeResponseParts,
   type ProjectFileManifest,
+  type DistributedAnalysisStatus,
+  type AcceptedDistributedAnalysis,
   EMPTY_STATE,
 } from './types'
-import { parseProjectAnalyzeResponse } from './projectResponse'
+import {
+  parseAcceptedDistributedAnalysis,
+  parseDistributedAnalysisStatus,
+  parseProjectAnalyzeResponse,
+} from './projectResponse'
 import './App.css'
 
+const API_BASE_URL = 'http://localhost:3001'
+
+function isTerminalDistributedStatus(status: DistributedAnalysisStatus['status']): boolean {
+  return ['succeeded', 'partial', 'failed', 'cancelled'].includes(status)
+}
+
+function waitForPollInterval(milliseconds: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('The operation was aborted.', 'AbortError'))
+      return
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', handleAbort)
+      resolve()
+    }, milliseconds)
+    function handleAbort() {
+      window.clearTimeout(timer)
+      reject(new DOMException('The operation was aborted.', 'AbortError'))
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+  })
+}
+
+async function responseError(response: Response, payload: unknown): Promise<string> {
+  if (
+    typeof payload === 'object' &&
+    payload !== null &&
+    'error' in payload &&
+    typeof (payload as Record<string, unknown>).error === 'string'
+  ) {
+    return (payload as Record<string, unknown>).error as string
+  }
+  return `The backend returned HTTP ${response.status}.`
+}
+
+function ProgressMeter({
+  label,
+  total,
+  completed,
+  failed,
+  queued,
+  running,
+  skipped = 0,
+}: {
+  label: string
+  total: number
+  completed: number
+  failed: number
+  queued: number
+  running: number
+  skipped?: number
+}) {
+  const settled = Math.min(total, completed + failed + skipped)
+  return (
+    <div className="distributed-progress-meter">
+      <h4>{label}</h4>
+      {total > 0 ? (
+        <progress value={settled} max={total} aria-label={label} />
+      ) : (
+        <p>No jobs were queued.</p>
+      )}
+      <p>
+        {completed} completed; {failed} failed; {queued} queued; {running} running
+        {skipped > 0 ? `; ${skipped} not scanned` : ''}.
+      </p>
+    </div>
+  )
+}
 
 function App() {
   const [mode, setMode] = useState<Mode>('html')
@@ -35,6 +110,7 @@ function App() {
   const [projectIndex, setProjectIndex] = useState<ProjectIndex | null>(null)
   const [projectReportParts, setProjectReportParts] = useState<ProjectAnalyzeResponseParts | null>(null)
   const [projectReportError, setProjectReportError] = useState<string | null>(null)
+  const [distributedStatus, setDistributedStatus] = useState<DistributedAnalysisStatus | null>(null)
   const [selectedProjectFiles, setSelectedProjectFiles] = useState<File[]>([])
   const [projectLabel, setProjectLabel] = useState<string | null>(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -55,6 +131,7 @@ function App() {
     setProjectIndex(null)
     setProjectReportParts(null)
     setProjectReportError(null)
+    setDistributedStatus(null)
     setSelectedProjectFiles([])
     setProjectLabel(null)
     setAnalysisCancelled(false)
@@ -69,6 +146,7 @@ function App() {
       setSourceReport(null)
       setProjectReportParts(null)
       setProjectReportError(null)
+      setDistributedStatus(null)
       setAnalysisError(null)
       setAnalysisCancelled(false)
     }
@@ -86,6 +164,7 @@ function App() {
     setProjectIndex(null)
     setProjectReportParts(null)
     setProjectReportError(null)
+    setDistributedStatus(null)
     setSelectedProjectFiles([])
     setProjectLabel(null)
     setAnalysisCancelled(false)
@@ -190,6 +269,58 @@ function App() {
     analysisController.current?.abort()
   }
 
+  async function pollDistributedAnalysis(
+    accepted: AcceptedDistributedAnalysis,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    let intervalMs = 500
+    while (true) {
+      const statusResponse = await fetch(
+        `${API_BASE_URL}${accepted.statusUrl}`,
+        { signal },
+      )
+      let statusPayload: unknown
+      try {
+        statusPayload = await statusResponse.json()
+      } catch {
+        throw new Error('The analysis status response was not valid JSON.')
+      }
+      if (!statusResponse.ok) {
+        throw new Error(await responseError(statusResponse, statusPayload))
+      }
+      const status = parseDistributedAnalysisStatus(statusPayload)
+      if (!status || status.analysisId !== accepted.analysisId) {
+        throw new Error('The backend returned an invalid analysis status.')
+      }
+      setDistributedStatus(status)
+
+      if (isTerminalDistributedStatus(status.status)) {
+        const reportResponse = await fetch(
+          `${API_BASE_URL}${accepted.reportUrl}`,
+          { signal },
+        )
+        let reportPayload: unknown
+        try {
+          reportPayload = await reportResponse.json()
+        } catch {
+          throw new Error('The final analysis report was not valid JSON.')
+        }
+        if (reportResponse.status === 202) {
+          await waitForPollInterval(intervalMs, signal)
+          intervalMs = Math.min(5_000, Math.ceil(intervalMs * 1.5))
+          continue
+        }
+        if (!reportResponse.ok) {
+          throw new Error(await responseError(reportResponse, reportPayload))
+        }
+        return reportPayload
+      }
+
+      await waitForPollInterval(intervalMs, signal)
+      intervalMs = Math.min(5_000, Math.ceil(intervalMs * 1.5))
+    }
+  }
+
   async function handleProjectAnalysis() {
     if (!projectManifest || projectManifest.files.length === 0 || selectedProjectFiles.length === 0) return
 
@@ -203,6 +334,7 @@ function App() {
     setAnalysisError(null)
     setProjectReportError(null)
     setProjectReportParts(null)
+    setDistributedStatus(null)
 
     try {
       const formData = new FormData()
@@ -227,7 +359,7 @@ function App() {
 
       console.log(`[analyze-project] Uploading ${filesToSend.length} files to /api/analyze-project...`)
 
-      const response = await fetch('http://localhost:3001/api/analyze-project', {
+      const response = await fetch(`${API_BASE_URL}/api/analyze-project`, {
         method: 'POST',
         body: formData,
         signal: controller.signal,
@@ -240,24 +372,37 @@ function App() {
         payload = undefined
       }
 
-      if (!response.ok) {
-        const message =
-          typeof payload === 'object' && payload !== null && 'error' in payload && typeof (payload as Record<string, unknown>).error === 'string'
-            ? (payload as Record<string, unknown>).error as string
-            : `The backend returned HTTP ${response.status}.`
-        setAnalysisError(message)
-        return
-      }
-
       if (currentReadId !== readId.current) return
       if (payload === undefined) {
         setAnalysisError(
-          'Could not reach the analysis backend at localhost:3001. Make sure it is running, then try again.',
+          `The backend returned an empty response (HTTP ${response.status}).`,
         )
         return
       }
 
-      const parsed = parseProjectAnalyzeResponse(payload)
+      let finalPayload: unknown = payload
+      let distributed = false
+      if (response.status === 202) {
+        const accepted = parseAcceptedDistributedAnalysis(payload)
+        if (!accepted) {
+          setAnalysisError('The backend returned an invalid accepted-analysis response.')
+          return
+        }
+        distributed = true
+        finalPayload = await pollDistributedAnalysis(accepted, controller.signal)
+      } else if (!response.ok) {
+        setAnalysisError(await responseError(response, payload))
+        return
+      }
+
+      if (currentReadId !== readId.current) return
+      const parsed = parseProjectAnalyzeResponse(finalPayload)
+      if (!parsed.complete && distributed) {
+        setProjectReportError(
+          `The final distributed report is incomplete and cannot be treated as complete. ${parsed.errors.join(' ')}`,
+        )
+        return
+      }
       setProjectReportParts(parsed.parts)
       if (!parsed.complete) {
         setProjectReportError(
@@ -269,14 +414,18 @@ function App() {
       }
       if (parsed.parts.index) setProjectIndex(parsed.parts.index)
       console.log('[analyze-project] Project analysis response received.')
-    } catch {
+    } catch (error) {
       if (controller.signal.aborted) {
         if (currentReadId === readId.current) {
           setAnalysisCancelled(true)
         }
       } else if (currentReadId === readId.current) {
         setAnalysisError(
-          'Could not reach the analysis backend at localhost:3001. Make sure it is running, then try again.',
+          error instanceof TypeError
+            ? 'Could not reach the analysis backend at localhost:3001. Make sure it is running, then try again.'
+            : error instanceof Error
+              ? error.message
+              : 'The distributed analysis could not be completed.',
         )
       }
     } finally {
@@ -292,7 +441,11 @@ function App() {
   const activeFindingsCount = report ? report.summary.total : sourceReport ? sourceReport.advisoryReport.findings.length : 0
 
   const announcement =
-    mode === 'project' && projectReportParts
+    mode === 'project' && isAnalyzing && distributedStatus
+      ? `Distributed analysis ${distributedStatus.status}. IBM: ${distributedStatus.counts.ibm.completed} of ${distributedStatus.counts.ibm.total} artifacts complete; ${distributedStatus.counts.ibm.running} running. AI: ${distributedStatus.counts.ai.completed} of ${distributedStatus.counts.ai.total} targets complete; ${distributedStatus.counts.ai.running} running.`
+      : mode === 'project' && isAnalyzing
+        ? 'Project upload accepted. Preparing the analysis and queueing artifact work.'
+      : mode === 'project' && projectReportParts
       ? projectReportError
         ? `Project analysis returned an incomplete report. ${projectReportError}`
         : 'Project analysis completed. IBM findings, model advice, and coverage are shown separately.'
@@ -401,6 +554,7 @@ function App() {
                 onProjectSelectionChange={() => {
                   setProjectReportParts(null)
                   setProjectReportError(null)
+                  setDistributedStatus(null)
                 }}
                 selectedProjectFiles={selectedProjectFiles}
                 setSelectedProjectFiles={setSelectedProjectFiles}
@@ -418,8 +572,56 @@ function App() {
             )}
 
             <p className="analysis-note">
-              Folder selection stays in your browser until you choose Analyze project. That action sends accepted files to the local backend; eligible HTML and static HTML projections go to the local IBM checker, and short, rule-specific evidence excerpts may go to configured external model providers. This application does not modify your project.
+              Folder selection stays in your browser until you choose Analyze project. Local mode keeps its synchronous report flow; distributed mode queues artifact-level IBM work and reports progress from persisted job states. Short, rule-specific evidence excerpts may be sent to configured external model providers. This application does not modify your project.
             </p>
+            {distributedStatus && (
+              <section
+                className="distributed-progress"
+                aria-labelledby="distributed-progress-title"
+                aria-busy={isAnalyzing}
+              >
+                <h3 id="distributed-progress-title">
+                  Distributed analysis: {distributedStatus.status.replaceAll('_', ' ')}
+                </h3>
+                <p>
+                  {distributedStatus.phase === 'ibm'
+                    ? 'Scanning HTML artifacts with IBM Equal Access.'
+                    : distributedStatus.phase === 'ai'
+                      ? 'Assessing eligible targets with separate AI advisory jobs.'
+                      : distributedStatus.phase === 'failed'
+                        ? 'The analysis failed before a final report was available.'
+                        : 'All queued work is terminal. The final report is being validated.'}
+                </p>
+                <div className="distributed-progress-grid">
+                  <ProgressMeter
+                    label="IBM artifact progress"
+                    total={distributedStatus.counts.ibm.total}
+                    completed={distributedStatus.counts.ibm.completed}
+                    failed={distributedStatus.counts.ibm.failed}
+                    queued={distributedStatus.counts.ibm.queued}
+                    running={distributedStatus.counts.ibm.running}
+                    skipped={distributedStatus.counts.ibm.skipped}
+                  />
+                  <ProgressMeter
+                    label="AI target progress"
+                    total={distributedStatus.counts.ai.total}
+                    completed={distributedStatus.counts.ai.completed}
+                    failed={distributedStatus.counts.ai.failed}
+                    queued={distributedStatus.counts.ai.queued}
+                    running={distributedStatus.counts.ai.running}
+                  />
+                </div>
+                <p className="distributed-target-counts">
+                  Targets: {distributedStatus.targets.extracted} extracted;{' '}
+                  {distributedStatus.targets.eligible} eligible;{' '}
+                  {distributedStatus.targets.completed} completed;{' '}
+                  {distributedStatus.targets.skipped} not queued;{' '}
+                  {distributedStatus.targets.insufficientContext} insufficient context;{' '}
+                  {distributedStatus.targets.technicallyFailed} technically failed.
+                  {' '}Ceiling: {distributedStatus.targets.ceiling}.
+                </p>
+              </section>
+            )}
             <AnalysisActions
               isAnalyzing={isAnalyzing}
               onAnalyze={handleProjectAnalysis}

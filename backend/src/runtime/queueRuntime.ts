@@ -274,55 +274,57 @@ export async function runAiTargetWorker(
       ) {
         throw new Error('Invalid AI target queue payload.');
       }
-      if (!options.aiModelCapabilities?.includes(payload.modelId as CandidateModelId)) {
-        throw new Error(`This AI worker cannot route model ${payload.modelId}.`);
-      }
 
       const headers = {
         authorization: `Bearer ${options.internalToken}`,
         'content-type': 'application/json',
       };
-      const workResponse = await fetch(
-        `${options.backendUrl}/api/internal/work/ai-target/${encodeURIComponent(payload.aiJobId)}`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            workerInstanceId: options.workerInstanceId,
-            attemptId: payload.attemptId,
-            fencingToken: payload.fencingToken,
-            providerId: payload.providerId,
-            modelId: payload.modelId,
-          }),
-        },
-      );
-      if (!workResponse.ok) {
-        throw new Error(`AI target fetch failed with HTTP ${workResponse.status}.`);
-      }
-      const work = await workResponse.json() as {
-        request: ProviderRequest;
-        providerId: string;
-        modelId: string;
-      };
-      registry.assertWorkerAssignment(
-        work.modelId as CandidateModelId,
-        options.aiModelCapabilities ?? [],
-      );
-      const modelStatus = registry.getModelStatus(work.modelId as CandidateModelId);
-      if (modelStatus.status !== 'ready') {
-        throw new Error(`Model ${work.modelId} is not runnable: ${modelStatus.reason}`);
-      }
-      const adapter = registry.getAdapter(modelStatus.model.providerId);
-      if (!adapter) {
-        throw new Error(`No adapter is configured for ${modelStatus.model.providerId}.`);
-      }
-      const quota = new SharedAiRedisQuota(options.redisUrl);
-      if (!(await quota.reserve(work.providerId, work.modelId))) {
-        await quota.close();
-        throw new Error(`Shared AI quota lease is already active for ${work.modelId}.`);
-      }
-
+      let quota: SharedAiRedisQuota | undefined;
+      let quotaReserved = false;
       try {
+        const workResponse = await fetch(
+          `${options.backendUrl}/api/internal/work/ai-target/${encodeURIComponent(payload.aiJobId)}`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              workerInstanceId: options.workerInstanceId,
+              attemptId: payload.attemptId,
+              fencingToken: payload.fencingToken,
+              providerId: payload.providerId,
+              modelId: payload.modelId,
+            }),
+          },
+        );
+        if (!workResponse.ok) {
+          throw new Error(`AI target fetch failed with HTTP ${workResponse.status}.`);
+        }
+        const work = await workResponse.json() as {
+          request: ProviderRequest;
+          providerId: string;
+          modelId: string;
+        };
+        if (!options.aiModelCapabilities?.includes(work.modelId as CandidateModelId)) {
+          throw new Error(`This AI worker cannot route model ${work.modelId}.`);
+        }
+        registry.assertWorkerAssignment(
+          work.modelId as CandidateModelId,
+          options.aiModelCapabilities ?? [],
+        );
+        const modelStatus = registry.getModelStatus(work.modelId as CandidateModelId);
+        if (modelStatus.status !== 'ready') {
+          throw new Error(`Model ${work.modelId} is not runnable: ${modelStatus.reason}`);
+        }
+        const adapter = registry.getAdapter(modelStatus.model.providerId);
+        if (!adapter) {
+          throw new Error(`No adapter is configured for ${modelStatus.model.providerId}.`);
+        }
+        quota = new SharedAiRedisQuota(options.redisUrl);
+        quotaReserved = await quota.reserve(work.providerId, work.modelId);
+        if (!quotaReserved) {
+          throw new Error(`Shared AI quota lease is already active for ${work.modelId}.`);
+        }
+
         const completion = await adapter.complete(work.request);
         const submission = await fetch(
           `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
@@ -342,33 +344,56 @@ export async function runAiTargetWorker(
         if (!submission.ok) {
           throw new Error(`AI target result submission failed with HTTP ${submission.status}.`);
         }
-        await quota.release(work.providerId, work.modelId);
-        await quota.close();
         return { accepted: true };
       } catch (error) {
-        const submission = await fetch(
-          `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
-          {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              workerInstanceId: options.workerInstanceId,
-              attemptId: payload.attemptId,
-              fencingToken: payload.fencingToken,
-              providerId: payload.providerId,
-              modelId: payload.modelId,
-              error: error instanceof Error
-                ? { name: error.name, message: error.message }
-                : { name: 'Error', message: 'AI provider request failed.' },
-            }),
-          },
-        );
-        if (!submission.ok) {
-          throw new Error(`AI target failure submission failed with HTTP ${submission.status}.`);
+        try {
+          const submission = await fetch(
+            `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                workerInstanceId: options.workerInstanceId,
+                attemptId: payload.attemptId,
+                fencingToken: payload.fencingToken,
+                providerId: payload.providerId,
+                modelId: payload.modelId,
+                error: error instanceof Error
+                  ? { name: error.name, message: error.message }
+                  : { name: 'Error', message: 'AI provider request failed.' },
+              }),
+            },
+          );
+          if (!submission.ok) {
+            throw new Error(`AI target failure submission failed with HTTP ${submission.status}.`);
+          }
+        } catch (submissionError) {
+          logger.error(
+            { workerInstanceId: options.workerInstanceId, aiJobId: payload.aiJobId },
+            `Could not persist AI target failure: ${
+              submissionError instanceof Error
+                ? submissionError.message
+                : String(submissionError)
+            }`,
+          );
         }
-        await quota.release(payload.providerId, payload.modelId);
-        await quota.close();
         throw error;
+      } finally {
+        if (quota) {
+          try {
+            if (quotaReserved) {
+              await quota.release(payload.providerId, payload.modelId);
+            }
+            await quota.close();
+          } catch (error) {
+            logger.error(
+              { workerInstanceId: options.workerInstanceId, aiJobId: payload.aiJobId },
+              `Could not release AI target quota resources: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
       }
     },
     {

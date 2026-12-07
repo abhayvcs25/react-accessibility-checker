@@ -150,7 +150,7 @@ describe('persistent AI batch ledger', () => {
       .map((row) => String((row as { name: string }).name));
     database.close();
 
-    expect(version).toBe(4);
+    expect(version).toBe(5);
     expect(tables).toEqual(expect.arrayContaining([
       'distributed_analyses',
       'analysis_artifacts',
@@ -162,6 +162,7 @@ describe('persistent AI batch ledger', () => {
       'target_rule_results',
       'model_registry',
       'worker_events',
+      'distributed_analysis_reports',
     ]));
   });
 

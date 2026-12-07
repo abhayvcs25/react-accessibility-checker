@@ -15,12 +15,75 @@ import type {
   ProjectProjectionOmission,
   ProjectRuleCoverage,
   ProjectSchedulingBudget,
+  AcceptedDistributedAnalysis,
+  DistributedAnalysisStatus,
 } from './types'
 
 export interface ProjectResponseParseResult {
   parts: ProjectAnalyzeResponseParts
   errors: string[]
   complete: boolean
+}
+
+export function parseAcceptedDistributedAnalysis(
+  value: unknown,
+): AcceptedDistributedAnalysis | null {
+  if (!isRecord(value) || !isString(value.analysisId)) return null
+  const analysisPath = `/api/analyses/${encodeURIComponent(value.analysisId)}`
+  if (
+    value.statusUrl !== `${analysisPath}/status` ||
+    value.reportUrl !== `${analysisPath}/report`
+  ) {
+    return null
+  }
+  return {
+    analysisId: value.analysisId,
+    statusUrl: value.statusUrl,
+    reportUrl: value.reportUrl,
+  }
+}
+
+export function parseDistributedAnalysisStatus(
+  value: unknown,
+): DistributedAnalysisStatus | null {
+  if (!isRecord(value) || !isString(value.analysisId)) return null
+  const statuses = ['accepted', 'in_progress', 'succeeded', 'partial', 'failed', 'cancelled']
+  const phases = ['ibm', 'ai', 'completed', 'failed']
+  const counts = value.counts
+  const targets = value.targets
+  if (
+    !statuses.includes(String(value.status)) ||
+    !phases.includes(String(value.phase)) ||
+    !isRecord(counts) ||
+    !isRecord(counts.ibm) ||
+    !isRecord(counts.ai) ||
+    !isRecord(targets)
+  ) {
+    return null
+  }
+  const ibmCounts = counts.ibm
+  const aiCounts = counts.ai
+  const countFields = ['total', 'queued', 'running', 'completed', 'failed']
+  const targetFields = [
+    'extracted',
+    'eligible',
+    'completed',
+    'skipped',
+    'insufficientContext',
+    'technicallyFailed',
+    'ceiling',
+  ]
+  if (
+    ![...countFields, 'skipped'].every((field) => isNonNegativeInteger(ibmCounts[field])) ||
+    ![...countFields, 'insufficientContext'].every((field) => isNonNegativeInteger(aiCounts[field])) ||
+    !targetFields.every((field) => isNonNegativeInteger(targets[field])) ||
+    !isFiniteNumber(value.createdAt) ||
+    !isFiniteNumber(value.updatedAt) ||
+    !(value.completedAt === null || isFiniteNumber(value.completedAt))
+  ) {
+    return null
+  }
+  return value as unknown as DistributedAnalysisStatus
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -370,6 +433,8 @@ function isJobReport(value: unknown): value is AdvisoryJobReport {
     (value.inputTokens === null || isNonNegativeInteger(value.inputTokens)) &&
     (value.outputTokens === null || isNonNegativeInteger(value.outputTokens)) &&
     ['provider', 'estimated', 'unknown'].includes(String(value.tokenUsageSource)) &&
+    (value.attemptCount === undefined || isNonNegativeInteger(value.attemptCount)) &&
+    (value.attemptedModelIds === undefined || isStringArray(value.attemptedModelIds)) &&
     (value.domPath === undefined || isString(value.domPath)) &&
     (value.htmlSnippet === undefined || isString(value.htmlSnippet)) &&
     (value.sourceExcerpt === undefined || isString(value.sourceExcerpt)) &&

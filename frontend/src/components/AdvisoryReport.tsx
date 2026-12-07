@@ -112,6 +112,7 @@ export function AdvisoryReport({
           <ul className="advisory-job-list">
             {advisoryReport.jobs.map((job) => (
               <li key={job.jobId}>
+                Target <code>{job.targetId}</code> —{' '}
                 <code>
                   {job.providerId}/{job.modelId}
                 </code>{' '}
@@ -120,6 +121,11 @@ export function AdvisoryReport({
                 {job.errorClass ? `; ${job.errorClass}` : ''}
                 {job.providerRequestId ? `; request ${job.providerRequestId}` : ''}
                 {`; tokens in ${job.inputTokens ?? 'unknown'}, out ${job.outputTokens ?? 'unknown'} (${job.tokenUsageSource}).`}
+                {job.attemptCount !== undefined
+                  ? ` Attempts: ${job.attemptCount}${job.attemptedModelIds?.length
+                    ? ` (${job.attemptedModelIds.join(', ')})`
+                    : ''}.`
+                  : ''}
                 {job.domPath || job.htmlSnippet || job.sourceExcerpt || job.sourceLocation ? (
                   <dl className="finding-details advisory-job-location">
                     {job.sourceLocation && (

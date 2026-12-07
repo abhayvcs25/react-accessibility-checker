@@ -653,6 +653,92 @@ function prepareAssessment(
   };
 }
 
+export interface DistributedPreparedAssessment {
+  targetId: string;
+  projectTargetId: string;
+  ruleIds: ContextualAssessmentRuleId[];
+  evidence: DispatchedEvidence[];
+  prepared: PreparedAssessment;
+  domPath?: string;
+  htmlSnippet?: string;
+  sourceExcerpt?: string;
+  sourceLanguage?: 'jsx' | 'tsx';
+  sourceLocation?: PreparedTarget['sourceLocation'];
+}
+
+export function prepareDistributedAssessment(
+  unit: TargetContextInputUnit,
+  model: EligibleModelCandidate,
+  targetId: string,
+): DistributedPreparedAssessment {
+  const ruleIds = getApplicableRules(unit);
+  if (ruleIds.length === 0) {
+    throw new TypeError('A distributed AI target requires at least one eligible rule.');
+  }
+  const evidence = getAssessmentEvidence(unit);
+  const domPath =
+    unit.focal.sourceLocator?.kind === 'dom-path'
+      ? unit.focal.sourceLocator.path
+      : undefined;
+  const sourceExcerpt = unit.sourceLanguage ? unit.snippet : undefined;
+  const htmlSnippet = unit.sourceLanguage ? undefined : unit.snippet;
+  const contextPayload = JSON.stringify({
+    target: unit.focal,
+    ruleIds,
+    evidence,
+    completeness: unit.completeness,
+    ...(domPath ? { domPath } : {}),
+    ...(htmlSnippet ? { htmlSnippet } : {}),
+    ...(sourceExcerpt ? { sourceExcerpt } : {}),
+    ...(unit.sourceLanguage ? { sourceLanguage: unit.sourceLanguage } : {}),
+    ...(unit.sourceEvidence ? { sourceEvidence: unit.sourceEvidence } : {}),
+  });
+  const prepared = prepareAssessment(
+    unit,
+    ruleIds,
+    model,
+    hash(contextPayload),
+    evidence,
+    domPath,
+    htmlSnippet,
+    sourceExcerpt,
+    unit.sourceLanguage,
+  );
+  const userMessage = prepared.request.messages[1];
+  if (!userMessage || userMessage.role !== 'user') {
+    throw new Error('The prepared distributed assessment has no user payload.');
+  }
+  const requestPayload = JSON.parse(userMessage.content) as {
+    targetId: string;
+    context: { target: { id: string } };
+  };
+  requestPayload.targetId = targetId;
+  requestPayload.context.target.id = targetId;
+  const request = {
+    ...prepared.request,
+    messages: [
+      prepared.request.messages[0]!,
+      { ...userMessage, content: JSON.stringify(requestPayload) },
+    ],
+  };
+  return {
+    targetId,
+    projectTargetId: unit.focal.id,
+    ruleIds,
+    evidence,
+    prepared: {
+      ...prepared,
+      job: { ...prepared.job, componentId: targetId },
+      request,
+    },
+    ...(domPath ? { domPath } : {}),
+    ...(htmlSnippet ? { htmlSnippet } : {}),
+    ...(sourceExcerpt ? { sourceExcerpt } : {}),
+    ...(unit.sourceLanguage ? { sourceLanguage: unit.sourceLanguage } : {}),
+    ...(unit.sourceLocation ? { sourceLocation: unit.sourceLocation } : {}),
+  };
+}
+
 function createBatch(
   content: string,
   filename: string,

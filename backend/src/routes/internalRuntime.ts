@@ -8,6 +8,20 @@ import {
   validateAssessment,
   type JsonValue,
 } from '../ai/assessmentValidation.js';
+import logger from '../logger.js';
+
+export interface DistributedResultCallbacks {
+  onIbmResult?: (
+    analysisId: string,
+    artifactId: string,
+    result: {
+      status: 'succeeded' | 'failed';
+      summary?: unknown;
+      issues?: unknown;
+    },
+  ) => Promise<void>;
+  onAiResult?: (analysisId: string) => Promise<void>;
+}
 
 function routeParam(value: string | string[] | undefined): string | undefined {
   return typeof value === 'string' ? value : undefined;
@@ -17,6 +31,7 @@ export function createInternalRuntimeRouter(
   runtime: QueueRuntime | null,
   ledger: BatchLedger,
   internalToken: string,
+  callbacks: DistributedResultCallbacks = {},
 ): Router {
   const router = Router();
 
@@ -313,7 +328,7 @@ export function createInternalRuntimeRouter(
   router.post(
     '/api/internal/results/ai-target/:jobId',
     authenticate,
-    (req, res) => {
+    async (req, res) => {
       const jobId = routeParam(req.params.jobId);
       const {
         workerInstanceId,
@@ -414,6 +429,18 @@ export function createInternalRuntimeRouter(
             error: typeof error === 'object' ? error : null,
           },
         });
+        if (callbacks.onAiResult) {
+          try {
+            await callbacks.onAiResult(payload.analysisId);
+          } catch (callbackError) {
+            logger.error(
+              { analysisId: payload.analysisId },
+              `Could not refresh the persisted AI report: ${
+                callbackError instanceof Error ? callbackError.message : String(callbackError)
+              }`,
+            );
+          }
+        }
         res.status(200).json({ accepted: true, duplicate: false });
       } catch (resultError) {
         res.status(409).json({
@@ -545,7 +572,7 @@ export function createInternalRuntimeRouter(
   router.post(
     '/api/internal/results/ibm-artifact/:jobId',
     authenticate,
-    (req, res) => {
+    async (req, res) => {
       const ibmJobId = routeParam(req.params.jobId);
       const {
         workerInstanceId,
@@ -553,7 +580,6 @@ export function createInternalRuntimeRouter(
         status,
         summary,
         issues,
-        error,
       } = req.body ?? {};
       if (
         !ibmJobId ||
@@ -573,13 +599,27 @@ export function createInternalRuntimeRouter(
         return;
       }
       try {
+        const job = ledger.getIbmArtifactJobPayload(ibmJobId);
+        if (!job) {
+          res.status(404).json({ error: 'IBM artifact job was not found.' });
+          return;
+        }
+        let persistedSummary: JsonValue;
+        let findingInputs: Array<{
+          findingId: string;
+          ruleId: string;
+          level: string;
+          message?: string | null;
+          domPath?: string | null;
+          snippet?: string | null;
+          sourceFile?: string | null;
+          startLine?: number | null;
+          startColumn?: number | null;
+          endLine?: number | null;
+          endColumn?: number | null;
+        }> = [];
         if (status === 'failed') {
-          ledger.completeIbmArtifactJob(
-            ibmJobId,
-            fencingToken,
-            'failed',
-            { error: typeof error === 'string' ? error : 'IBM scan failed.' },
-          );
+          persistedSummary = { error: 'IBM scan failed for this artifact.' };
         } else {
           if (
             !summary ||
@@ -589,23 +629,16 @@ export function createInternalRuntimeRouter(
             res.status(400).json({ error: 'IBM success requires summary and issues.' });
             return;
           }
-          ledger.completeIbmArtifactJob(
-            ibmJobId,
-            fencingToken,
-            'succeeded',
-            summary,
-          );
-          for (const issue of issues as Array<Record<string, unknown>>) {
+          persistedSummary = summary as JsonValue;
+          findingInputs = (issues as Array<Record<string, unknown>>).map((issue) => {
             if (
               typeof issue.ruleId !== 'string' ||
               typeof issue.level !== 'string'
             ) {
               throw new Error('IBM issue has invalid identity or level.');
             }
-            ledger.recordIbmFinding({
+            return {
               findingId: randomUUID(),
-              ibmJobId,
-              artifactId: ledger.getIbmArtifactJobPayload(ibmJobId)?.artifactId ?? '',
               ruleId: issue.ruleId,
               level: issue.level,
               message: typeof issue.message === 'string' ? issue.message : null,
@@ -626,9 +659,16 @@ export function createInternalRuntimeRouter(
               endColumn: typeof (issue as { sourceLocation?: { endColumn?: number } }).sourceLocation?.endColumn === 'number'
                 ? (issue as { sourceLocation: { endColumn: number } }).sourceLocation.endColumn
                 : null,
-            });
-          }
+            };
+          });
         }
+        ledger.recordIbmArtifactResult(
+          ibmJobId,
+          fencingToken,
+          status,
+          persistedSummary,
+          findingInputs,
+        );
         ledger.recordWorkerEvent({
           eventId: randomUUID(),
           workerInstanceId,
@@ -638,6 +678,22 @@ export function createInternalRuntimeRouter(
           fencingToken,
           payload: { status, findingCount: Array.isArray(issues) ? issues.length : 0 },
         });
+        if (callbacks.onIbmResult) {
+          try {
+            await callbacks.onIbmResult(job.analysisId, job.artifactId, {
+              status,
+              ...(summary !== undefined ? { summary } : {}),
+              ...(issues !== undefined ? { issues } : {}),
+            });
+          } catch (callbackError) {
+            logger.error(
+              { analysisId: job.analysisId, artifactId: job.artifactId },
+              `Could not refresh the persisted IBM report: ${
+                callbackError instanceof Error ? callbackError.message : String(callbackError)
+              }`,
+            );
+          }
+        }
         res.status(200).json({ accepted: true, duplicate: false });
       } catch (error) {
         res.status(409).json({

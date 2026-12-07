@@ -56,6 +56,7 @@ const worker = kind === 'ibm'
       internalToken,
       workerInstanceId,
       concurrency,
+      aiModelCapabilities,
     });
 
 let stopping = false;

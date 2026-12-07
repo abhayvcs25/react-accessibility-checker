@@ -343,6 +343,8 @@ export interface AdvisoryJobReport {
   inputTokens: number | null;
   outputTokens: number | null;
   tokenUsageSource: 'provider' | 'estimated' | 'unknown';
+  attemptCount?: number;
+  attemptedModelIds?: string[];
 }
 
 export interface AdvisoryReport {

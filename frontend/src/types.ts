@@ -124,6 +124,8 @@ export type AdvisoryJobReport = {
   inputTokens: number | null
   outputTokens: number | null
   tokenUsageSource: 'provider' | 'estimated' | 'unknown'
+  attemptCount?: number
+  attemptedModelIds?: string[]
 }
 
 export type AdvisoryReport = {
@@ -340,6 +342,48 @@ export type ProjectAnalyzeResponse = {
 }
 
 export type ProjectAnalyzeResponseParts = Partial<ProjectAnalyzeResponse>
+
+export type DistributedAnalysisStatus = {
+  analysisId: string
+  status: 'accepted' | 'in_progress' | 'succeeded' | 'partial' | 'failed' | 'cancelled'
+  phase: 'ibm' | 'ai' | 'completed' | 'failed'
+  counts: {
+    ibm: {
+      total: number
+      queued: number
+      running: number
+      completed: number
+      failed: number
+      skipped: number
+    }
+    ai: {
+      total: number
+      queued: number
+      running: number
+      completed: number
+      failed: number
+      insufficientContext: number
+    }
+  }
+  targets: {
+    extracted: number
+    eligible: number
+    completed: number
+    skipped: number
+    insufficientContext: number
+    technicallyFailed: number
+    ceiling: number
+  }
+  createdAt: number
+  updatedAt: number
+  completedAt: number | null
+}
+
+export type AcceptedDistributedAnalysis = {
+  analysisId: string
+  statusUrl: string
+  reportUrl: string
+}
 
 export type ProjectIndexResponse = {
   manifest: ProjectIntakeResponse

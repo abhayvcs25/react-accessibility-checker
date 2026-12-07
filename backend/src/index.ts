@@ -9,7 +9,8 @@ import analyzeRouter from './routes/analyze.js';
 import analyzeSourceRouter from './routes/analyzeSource.js';
 import projectIntakeRouter from './routes/projectIntake.js';
 import projectIndexRouter from './routes/projectIndex.js';
-import analyzeProjectRouter from './routes/analyzeProject.js';
+import { createAnalyzeProjectRouter } from './routes/analyzeProject.js';
+import { createAnalysisLifecycleRouter } from './routes/analysisLifecycle.js';
 import aiRouter from './routes/ai.js';
 import { closeChecker } from './services/checker.js';
 import logger from './logger.js';
@@ -21,18 +22,21 @@ import {
   type QueueRuntime,
 } from './runtime/queueRuntime.js';
 import { createInternalRuntimeRouter } from './routes/internalRuntime.js';
+import { DistributedProjectAnalysis } from './services/distributedProjectAnalysis.js';
 
 const app = express();
 const assessmentMode = getAssessmentMode();
 const ledger = new BatchLedger();
 let queueRuntime: QueueRuntime | null = null;
 let internalWorkerToken = '';
+let distributedAnalysis: DistributedProjectAnalysis | null = null;
 
 if (assessmentMode === 'distributed') {
   const distributedConfig = requireDistributedRuntimeConfig();
   await verifyRedisConnection(distributedConfig.redisUrl);
   queueRuntime = createQueueRuntime(distributedConfig.redisUrl);
   internalWorkerToken = distributedConfig.internalToken;
+  distributedAnalysis = new DistributedProjectAnalysis(ledger, queueRuntime);
   logger.info(
     { assessmentMode, redisConnected: true },
     'Distributed assessment runtime initialized',
@@ -58,12 +62,26 @@ app.use(analyzeRouter);
 app.use(analyzeSourceRouter);
 app.use(projectIntakeRouter);
 app.use(projectIndexRouter);
-app.use(analyzeProjectRouter);
+app.use(createAnalyzeProjectRouter({
+  assessmentMode,
+  distributedAnalysis,
+}));
+if (distributedAnalysis) {
+  app.use(createAnalysisLifecycleRouter(ledger, distributedAnalysis));
+}
 app.use(aiRouter);
 app.use(createInternalRuntimeRouter(
   queueRuntime,
   ledger,
   internalWorkerToken,
+  distributedAnalysis
+    ? {
+        onIbmResult: (analysisId, artifactId, result) =>
+          distributedAnalysis!.onIbmResult(analysisId, artifactId, result),
+        onAiResult: (analysisId) =>
+          distributedAnalysis!.onAiResult(analysisId),
+      }
+    : undefined,
 ));
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' });
