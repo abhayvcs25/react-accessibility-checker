@@ -32,10 +32,6 @@ function eligibleModelId(modelId: CandidateModelId) {
     runtimeVerificationStatus: 'verified',
     eligibility: 'eligible',
     operatorEnabled: true,
-    documentedCapabilities: {
-      ...candidate.documentedCapabilities,
-      strictJsonSchemaModelSupport: 'documented',
-    },
   };
   return requireEligibleModel(modelId).modelId;
 }
@@ -104,7 +100,6 @@ describe('Groq provider adapter', () => {
   it.each([
     'openai/gpt-oss-120b',
     'openai/gpt-oss-20b',
-    'qwen/qwen3.8-27b',
   ] as const)('builds a strict-schema request for %s', async (modelId) => {
     const fetcher = createFetch(
       jsonResponse(completion(), {
@@ -340,6 +335,7 @@ describe('Groq provider adapter', () => {
         retryAfterMs: 3_000,
         providerCode: 'rate_limit_exceeded',
       },
+      message: expect.stringContaining('HTTP 429'),
     });
   });
 
@@ -362,7 +358,7 @@ describe('Groq provider adapter', () => {
     });
   });
 
-  it('builds a strict-schema request for Qwen after capability verification', async () => {
+  it('uses JSON-object mode and prompt-enforced schema for Qwen', async () => {
     const fetcher = createFetch(jsonResponse(completion()));
     const adapter = createGroqProviderAdapter({
       fetcher,
@@ -372,22 +368,19 @@ describe('Groq provider adapter', () => {
     await adapter.complete(makeRequest('qwen/qwen3.8-27b'));
 
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toMatchObject({
+    const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+    expect(body).toMatchObject({
       model: 'qwen/qwen3.8-27b',
       max_completion_tokens: 2_048,
-      reasoning_effort: 'low',
-      include_reasoning: false,
-      response_format: {
-        type: 'json_schema',
-        json_schema: {
-          strict: true,
-          schema,
-        },
-      },
+      reasoning_effort: 'none',
+      response_format: { type: 'json_object' },
     });
+    expect(body).not.toHaveProperty('include_reasoning');
+    expect(body).not.toHaveProperty('response_format.json_schema');
+    expect(body.messages[0].content).toContain(JSON.stringify(schema));
   });
 
-  it('redacts provider error text and never exposes the API key', async () => {
+  it('reports the HTTP status and sanitized upstream error without exposing the API key', async () => {
     const fetcher = createFetch(
       jsonResponse(
         {
@@ -416,6 +409,8 @@ describe('Groq provider adapter', () => {
     }
     expect(caught).toBeInstanceOf(ProviderRequestError);
     expect((caught as Error).message).not.toContain(apiKey);
+    expect((caught as Error).message).toContain('HTTP 401');
+    expect((caught as Error).message).toContain('Rejected credential [redacted]');
     expect(JSON.stringify((caught as ProviderRequestError).metadata)).not.toContain(
       apiKey,
     );
@@ -424,6 +419,28 @@ describe('Groq provider adapter', () => {
       statusCode: 401,
       providerRequestId: 'req-auth-789',
       providerCode: 'authentication_error',
+    });
+  });
+
+  it('extracts JSON after a reasoning block and Markdown fence', async () => {
+    const fetcher = createFetch(
+      jsonResponse(completion({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: '<think>Need to inspect all evidence first.</think>\n```json\n{"passed":true}\n```',
+          },
+        }],
+      })),
+    );
+    const result = await createGroqProviderAdapter({
+      fetcher,
+      environment: { GROQ_API_KEY: apiKey },
+    }).complete(makeRequest('openai/gpt-oss-20b'));
+
+    expect(result).toMatchObject({
+      status: 'complete',
+      text: '{"passed":true}',
     });
   });
 

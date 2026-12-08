@@ -5,11 +5,14 @@ import {
 } from '../../src/runtime/assessmentMode.js';
 
 describe('assessment runtime mode', () => {
-  it('defaults to local and rejects unknown values', () => {
-    expect(getAssessmentMode({})).toBe('local');
+  it('defaults to distributed and rejects local or unknown values', () => {
+    expect(getAssessmentMode({})).toBe('distributed');
     expect(getAssessmentMode({ ASSESSMENT_MODE: 'distributed' })).toBe('distributed');
+    expect(() => getAssessmentMode({ ASSESSMENT_MODE: 'local' })).toThrow(
+      'ASSESSMENT_MODE must be "distributed"',
+    );
     expect(() => getAssessmentMode({ ASSESSMENT_MODE: 'auto' })).toThrow(
-      'ASSESSMENT_MODE must be "local" or "distributed"',
+      'ASSESSMENT_MODE must be "distributed"',
     );
   });
 

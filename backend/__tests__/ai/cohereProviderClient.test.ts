@@ -86,6 +86,7 @@ afterEach(() => {
   }
   savedCandidates.clear();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('Cohere provider adapter', () => {
@@ -97,7 +98,6 @@ describe('Cohere provider adapter', () => {
       fetcher,
       environment: { COHERE_API_KEY: apiKey },
     });
-
     const result = await adapter.complete(makeRequest());
 
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -112,6 +112,7 @@ describe('Cohere provider adapter', () => {
         { role: 'user', content: 'Check the supplied content.' },
       ],
       max_tokens: 2_048,
+      thinking: { type: 'disabled' },
       response_format: {
         type: 'json_object',
         schema,
@@ -130,6 +131,98 @@ describe('Cohere provider adapter', () => {
         source: 'provider',
       },
     });
+  });
+
+  it('combines text content blocks and extracts fenced JSON', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(completion({
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'Internal reasoning is ignored.' },
+            { type: 'text', text: '```json\n{"passed":' },
+            { type: 'text', text: 'true}\n```' },
+          ],
+        },
+      })),
+    );
+    const result = await createCohereProviderAdapter({
+      fetcher,
+      environment: { COHERE_API_KEY: apiKey },
+    }).complete(makeRequest());
+
+    expect(result).toMatchObject({
+      status: 'complete',
+      text: '{"passed":\ntrue}',
+    });
+  });
+
+  it('accepts Cohere plain-string message content', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(completion({
+        message: {
+          role: 'assistant',
+          content: '{"passed":true}',
+        },
+      })),
+    );
+    const result = await createCohereProviderAdapter({
+      fetcher,
+      environment: { COHERE_API_KEY: apiKey },
+    }).complete(makeRequest());
+
+    expect(result).toMatchObject({
+      status: 'complete',
+      text: '{"passed":true}',
+    });
+  });
+
+  it('includes finish reason and route identity when output is empty at max tokens', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(completion({
+        finish_reason: 'MAX_TOKENS',
+        message: { role: 'assistant', content: [] },
+      })),
+    );
+
+    await expect(createCohereProviderAdapter({
+      fetcher,
+      environment: { COHERE_API_KEY: apiKey },
+    }).complete(makeRequest())).rejects.toMatchObject({
+      name: 'ProviderRequestError',
+      message: expect.stringContaining(
+        'finish_reason=MAX_TOKENS; providerId=cohere; modelId=command-a-plus-05-2026',
+      ),
+    });
+  });
+
+  it('keeps large Cohere requests alive for at least 120 seconds', async () => {
+    vi.useFakeTimers();
+    let requestSignal: AbortSignal | null = null;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(
+      (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          requestSignal = init?.signal ?? null;
+          requestSignal?.addEventListener(
+            'abort',
+            () => reject(new Error('aborted')),
+            { once: true },
+          );
+        }),
+    );
+    const pending = createCohereProviderAdapter({
+      fetcher,
+      environment: { COHERE_API_KEY: apiKey },
+    }).complete(makeRequest(modelId, { timeoutMs: 1_000 }));
+    const expectedTimeout = expect(pending).rejects.toMatchObject({
+      name: 'ProviderRequestError',
+      metadata: { kind: 'timeout', retryable: true },
+    });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(requestSignal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(119_000);
+    await expectedTimeout;
   });
 
   it('rejects a resolved model mismatch when Cohere returns model metadata', async () => {

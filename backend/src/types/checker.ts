@@ -368,8 +368,6 @@ export interface AnalyzeResponse {
   summary: AnalyzeSummary;
   /** Individual findings, excluding passes. */
   issues: AnalyzeIssue[];
-  /** Experimental contextual assessments, separate from IBM findings and counts. */
-  contextualAssessments: ContextualAssessmentReport;
   /** Validated multi-model advisory results, separate from IBM findings and counts. */
   advisoryReport: AdvisoryReport;
 }

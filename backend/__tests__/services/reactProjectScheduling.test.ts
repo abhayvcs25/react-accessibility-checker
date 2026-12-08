@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { MODEL_CANDIDATES } from '../../src/ai/config.js';
 import { AssessmentValidationError, validateAssessment } from '../../src/ai/assessmentValidation.js';
-import { analyzeProject } from '../../src/services/projectAnalyzer.js';
+import { processProjectIntakeWithAccepted } from '../../src/services/projectIntake.js';
+import { buildProjectIndex } from '../../src/services/reactProjectIndex.js';
 import { buildProjectCandidateGroups } from '../../src/services/reactProjectCandidates.js';
 import { adaptReactProjectIndex } from '../../src/services/reactProjectAdapter.js';
 import type { ProjectIndexTarget } from '../../src/types/reactProject.js';
 
-describe('Prompt 04 — project rules, candidates, and twenty-three-model scheduling', () => {
-  it('keeps the exact 23 configured MODEL_CANDIDATES intact', () => {
+describe('Prompt 04 — project rules, candidates, and sixteen-model scheduling', () => {
+  it('keeps the exact 16 configured MODEL_CANDIDATES intact', () => {
     const ids = Object.values(MODEL_CANDIDATES).map((m) => m.modelId);
     expect(ids).toEqual([
       'openai/gpt-oss-120b',
@@ -17,77 +18,19 @@ describe('Prompt 04 — project rules, candidates, and twenty-three-model schedu
       '@cf/google/gemma-4-26b-a4b-it',
       '@cf/ibm-granite/granite-4.0-h-micro',
       'nvidia/nemotron-3.5-bolt',
-      'nvidia/nemotron-3-ultra-550b',
       'nvidia/nemotron-3-super-120b',
       'nvidia/nemotron-3.5-lightning-30b-a3b',
       'nvidia/nemotron-3.5-bolt-e4b',
-      'nvidia/nemotron-3.5-super-vl-120b-a12b',
       'command-a-plus-05-2026',
       'command-a-03-2025',
       'command-r-plus-08-2024',
       'nvidia/nemotron-3.5-lightning:free',
-      'nvidia/nemotron-3.5-super-vl:free',
-      'baidu/ernie-5.5-flash-preview:free',
       'aisingapore/Qwen-SEA-LION-v4-32B-IT',
       'aisingapore/Gemma-SEA-LION-v4-27B-IT',
-      'groq/qwen/qwen3.6-27b',
-      'google/gemini-3.1-flash-lite',
-      'mistral/mistral-small-latest',
     ]);
   });
 
-  it('runs IBM first, then calls scheduler once, excludes NOT_EVIDENCE_SENTINEL and .env, and withholds rules 1, 2, 13, 15, 19', async () => {
-    const callOrder: string[] = [];
-    let receivedUnits: Array<{ ruleId?: string; focal: { id: string } }> = [];
-
-    const stubScanner = async (_html: string) => {
-      callOrder.push('ibm');
-      return {
-        summary: {
-          total: 0,
-          violations: 0,
-          potentialViolations: 0,
-          recommendations: 0,
-          potentialRecommendations: 0,
-          manual: 0,
-        },
-        issues: [],
-      };
-    };
-
-    const stubScheduler = async (context: Parameters<typeof analyzeProject>[3] extends never ? never : any) => {
-      expect(callOrder.length).toBeGreaterThan(0);
-      expect(callOrder.every((c) => c === 'ibm')).toBe(true);
-      callOrder.push('scheduler');
-      receivedUnits = context?.input.units ?? [];
-      const targetId = receivedUnits[0]?.focal.id ?? 'proj:none:src/App.tsx:1:1:button';
-      const ruleId = (receivedUnits[0]?.ruleId ?? 'BUTTON-PURPOSE-CLARITY') as any;
-      return {
-        outcomes: [
-          {
-            jobId: 'job-1',
-            providerId: 'groq' as const,
-            modelId: 'openai/gpt-oss-120b',
-            targetId,
-            componentRef: targetId,
-            ruleId,
-            status: 'succeeded' as const,
-            validationStatus: 'valid' as const,
-            evidence: [{ id: targetId, recordType: 'target' as const, text: 'Save' }],
-            normalizedResult: {
-              targetId,
-              ruleId,
-              status: 'potential_issue' as const,
-              explanation: 'Potential issue: generic label text.',
-              evidenceRefs: [targetId],
-              providerId: 'groq' as const,
-              modelId: 'openai/gpt-oss-120b',
-            },
-          },
-        ],
-      };
-    };
-
+  it('excludes NOT_EVIDENCE_SENTINEL and .env, and withholds rules 1, 2, 13, 15, 19', async () => {
     const appSource = `// NOT_EVIDENCE_SENTINEL
 export function App() {
   return (
@@ -105,10 +48,12 @@ export function App() {
       { relativePath: '.env', content: Buffer.from('SECRET_TOKEN=dummy'), byteLength: 18 },
     ];
 
-    const result = await analyzeProject(parts, 'proj-04', stubScanner, stubScheduler);
-
-    expect(callOrder[callOrder.length - 1]).toBe('scheduler');
-    expect(callOrder.filter((c) => c === 'scheduler')).toHaveLength(1);
+    const { manifest, acceptedFiles } = await processProjectIntakeWithAccepted(parts, 'proj-04');
+    const index = await buildProjectIndex(acceptedFiles, manifest.snapshotId);
+    const adapted = adaptReactProjectIndex(index, []);
+    const receivedUnits = adapted.adapterResult.status === 'ready' || adapted.adapterResult.status === 'partial'
+      ? adapted.adapterResult.input.units
+      : [];
 
     const serializedUnits = JSON.stringify(receivedUnits);
     expect(serializedUnits).not.toContain('NOT_EVIDENCE_SENTINEL');
@@ -125,14 +70,12 @@ export function App() {
     expect(scheduledRuleIds.has('ARIA-NAME-CONFLICT')).toBe(false);
     expect(scheduledRuleIds.has('CONTENT-ERROR-CLARITY')).toBe(false);
 
-    expect(result.ruleCoverage).toHaveLength(20);
+    expect(adapted.ruleCoverage).toHaveLength(20);
     for (const withheld of ['ARIA-NAME-CLARITY', 'ARIA-NAME-CONFLICT', 'CONTENT-ERROR-CLARITY']) {
-      const row = result.ruleCoverage.find((r) => r.ruleId === withheld);
+      const row = adapted.ruleCoverage.find((r) => r.ruleId === withheld);
       expect(row).toBeDefined();
       expect(row!.scheduledUnitCount).toBe(0);
     }
-
-    expect(result.advisoryReport.findings.length).toBeGreaterThan(0);
   });
 
 function makeButtonTarget(
@@ -220,7 +163,7 @@ function makeButtonTarget(
     expect(hasBudgetReason).toBe(true);
   });
 
-  it('rejects model outcome citing an unknown evidence id and preserves IBM results when scheduler throws', async () => {
+  it('rejects model outcome citing an unknown evidence id', () => {
     expect(() =>
       validateAssessment(
         {
@@ -242,24 +185,5 @@ function makeButtonTarget(
         },
       ),
     ).toThrow(AssessmentValidationError);
-
-    const stubScanner = async () => ({
-      summary: { total: 1, violations: 1, potentialViolations: 0, recommendations: 0, potentialRecommendations: 0, manual: 0 },
-      issues: [{ ruleId: 'WCAG20_Img_HasAlt', level: 'violation', message: 'Missing alt', path: '/html/body/img', snippet: '<img>' }],
-    });
-    const failingScheduler = async () => {
-      throw new Error('Provider outage');
-    };
-
-    const result = await analyzeProject(
-      [{ relativePath: 'public/index.html', content: Buffer.from('<html><body><img src="/x.png"></body></html>'), byteLength: 43 }],
-      'fail-test',
-      stubScanner,
-      failingScheduler,
-    );
-
-    expect(result.ibm.scanCount).toBe(1);
-    expect(result.ibm.summary.violations).toBe(1);
-    expect(result.advisoryReport.status).toBe('failed');
   });
 });

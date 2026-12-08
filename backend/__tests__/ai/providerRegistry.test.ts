@@ -19,21 +19,14 @@ const verifiedProviderModels: readonly (readonly [string, CandidateModelId])[] =
   ['cloudflare-workers-ai', '@cf/google/gemma-4-26b-a4b-it'],
   ['cloudflare-workers-ai', '@cf/ibm-granite/granite-4.0-h-micro'],
   ['openrouter', 'nvidia/nemotron-3.5-lightning:free'],
-  ['openrouter', 'nvidia/nemotron-3.5-super-vl:free'],
-  ['openrouter', 'baidu/ernie-5.5-flash-preview:free'],
-  ['dream-prompting', 'groq/qwen/qwen3.6-27b'],
-  ['dream-prompting', 'google/gemini-3.1-flash-lite'],
-  ['dream-prompting', 'mistral/mistral-small-latest'],
   ['sea-lion', 'aisingapore/Qwen-SEA-LION-v4-32B-IT'],
   ['sea-lion', 'aisingapore/Gemma-SEA-LION-v4-27B-IT'],
   ['nvidia-nim', 'nvidia/nemotron-3.5-lightning-30b-a3b'],
   ['nvidia-nim', 'nvidia/nemotron-3.5-bolt-e4b'],
-  ['nvidia-nim', 'nvidia/nemotron-3.5-super-vl-120b-a12b'],
   ['cohere', 'command-a-plus-05-2026'],
   ['cohere', 'command-a-03-2025'],
   ['cohere', 'command-r-plus-08-2024'],
   ['blockrun', 'nvidia/nemotron-3.5-bolt'],
-  ['blockrun', 'nvidia/nemotron-3-ultra-550b'],
   ['blockrun', 'nvidia/nemotron-3-super-120b'],
 ];
 
@@ -113,7 +106,7 @@ describe('provider registry', () => {
     });
   });
 
-  it('registers OpenRouter, SEA-LION, and DreamPrompting with verified eligibility', () => {
+  it('registers OpenRouter and SEA-LION models, with no eligible DreamPrompting routes', () => {
     const registry = createProviderRegistry({
       OPENROUTER_API_KEY: 'test-openrouter-secret-placeholder',
       SEA_LION_API_KEY: 'test-sealion-secret-placeholder',
@@ -124,11 +117,9 @@ describe('provider registry', () => {
     expect(registry.getAdapter('dream-prompting')?.providerId).toBe(
       'dream-prompting',
     );
-    expect(registry.getModelStatus('nvidia/nemotron-3.5-super-vl:free'))
+    expect(registry.getModelStatus('nvidia/nemotron-3.5-lightning:free'))
       .toMatchObject({ status: 'ready' });
     expect(registry.getModelStatus('aisingapore/Qwen-SEA-LION-v4-32B-IT'))
-      .toMatchObject({ status: 'ready' });
-    expect(registry.getModelStatus('groq/qwen/qwen3.6-27b'))
       .toMatchObject({ status: 'ready' });
   });
 
@@ -154,7 +145,7 @@ describe('provider registry', () => {
     });
   });
 
-  it('exposes all 23 verified models only when each provider credential is configured', () => {
+  it('exposes all 16 remaining models only when each provider credential is configured', () => {
     const registry = createProviderRegistry(mockProviderCredentials);
     for (const [providerId, modelId] of verifiedProviderModels) {
       expect(registry.getModelStatus(modelId)).toMatchObject({
@@ -167,7 +158,7 @@ describe('provider registry', () => {
       parseWorkerModelCapabilities(undefined, mockProviderCredentials).sort(),
     ).toEqual(verifiedProviderModels.map(([, modelId]) => modelId).sort());
     expect(parseWorkerModelCapabilities(undefined, {})).toEqual([]);
-    expect(verifiedProviderModels).toHaveLength(23);
+    expect(verifiedProviderModels).toHaveLength(16);
   });
 
   it('rejects model-worker capability mismatch', () => {

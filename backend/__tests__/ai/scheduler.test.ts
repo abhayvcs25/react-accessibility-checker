@@ -205,7 +205,7 @@ describe('bounded AI assessment scheduler', () => {
       assessments: [makeAssessment('evaluation-component')],
     }]);
 
-    expect(result.blockedModels).toHaveLength(3);
+    expect(result.blockedModels).toHaveLength(2);
     expect(result.blockedModels.every((model) => model.providerId === 'blockrun')).toBe(true);
     expect(result.jobs).toHaveLength(6);
     expect(result.batches[0]?.plannedJobCount).toBe(6);
@@ -538,65 +538,6 @@ describe('bounded AI assessment scheduler', () => {
     expect(result.jobs).toHaveLength(11);
     expect(requestTimes).toHaveLength(11);
     expect(requestTimes[10]! - requestTimes[0]!).toBeGreaterThanOrEqual(60_000);
-  });
-
-  it('reserves DreamPrompting rolling token quota across assigned models', async () => {
-    const modelIds = [
-      'groq/qwen/qwen3.6-27b',
-      'google/gemini-3.1-flash-lite',
-      'mistral/mistral-small-latest',
-    ] as const;
-    for (const modelId of modelIds) {
-      enableModel(modelId);
-    }
-
-    let clock = Date.now();
-    const requestTimes: number[] = [];
-    const dreamPrompting = adapter('dream-prompting', (request) => {
-      requestTimes.push(clock);
-      return {
-        ...createCompletion(request),
-        usage: {
-          inputTokens: null,
-          outputTokens: null,
-          totalTokens: null,
-          source: 'unknown',
-        },
-      };
-    });
-    const assessments = Array.from({ length: 16 }, (_, index) => {
-      const modelId = modelIds[index % modelIds.length]!;
-      const assessment = makeAssessment(`dream-prompting-target-${index}`);
-      return {
-        modelId,
-        prepare(model: EligibleModelCandidate) {
-          return {
-            ...assessment.prepare(model),
-            estimatedInputTokens: 30_000,
-          };
-        },
-      };
-    });
-    const result = await scheduler(
-      { 'dream-prompting': dreamPrompting },
-      {
-        now: () => clock,
-        sleep: async (milliseconds) => {
-          clock += milliseconds;
-        },
-      },
-    ).run([
-      {
-        batch: batchInput('dream-prompting-budget-project'),
-        assessments,
-      },
-    ]);
-
-    expect(result.jobs).toHaveLength(16);
-    expect(requestTimes).toHaveLength(16);
-    expect(requestTimes[15]! - requestTimes[0]!).toBeGreaterThanOrEqual(
-      24 * 60 * 60 * 1_000,
-    );
   });
 
   it('reserves estimated tokens against the verified TPM limit', async () => {

@@ -27,23 +27,15 @@ import { DistributedProjectAnalysis } from './services/distributedProjectAnalysi
 const app = express();
 const assessmentMode = getAssessmentMode();
 const ledger = new BatchLedger();
-let queueRuntime: QueueRuntime | null = null;
-let internalWorkerToken = '';
-let distributedAnalysis: DistributedProjectAnalysis | null = null;
-
-if (assessmentMode === 'distributed') {
-  const distributedConfig = requireDistributedRuntimeConfig();
-  await verifyRedisConnection(distributedConfig.redisUrl);
-  queueRuntime = createQueueRuntime(distributedConfig.redisUrl);
-  internalWorkerToken = distributedConfig.internalToken;
-  distributedAnalysis = new DistributedProjectAnalysis(ledger, queueRuntime);
-  logger.info(
-    { assessmentMode, redisConnected: true },
-    'Distributed assessment runtime initialized',
-  );
-} else {
-  logger.info({ assessmentMode }, 'Local assessment runtime initialized');
-}
+const distributedConfig = requireDistributedRuntimeConfig();
+await verifyRedisConnection(distributedConfig.redisUrl);
+const queueRuntime: QueueRuntime = createQueueRuntime(distributedConfig.redisUrl);
+const internalWorkerToken = distributedConfig.internalToken;
+const distributedAnalysis = new DistributedProjectAnalysis(ledger, queueRuntime);
+logger.info(
+  { assessmentMode, redisConnected: true },
+  'Distributed assessment runtime initialized',
+);
 
 app.use(requestIdMiddleware);
 app.use(
@@ -66,22 +58,18 @@ app.use(createAnalyzeProjectRouter({
   assessmentMode,
   distributedAnalysis,
 }));
-if (distributedAnalysis) {
-  app.use(createAnalysisLifecycleRouter(ledger, distributedAnalysis));
-}
+app.use(createAnalysisLifecycleRouter(ledger, distributedAnalysis));
 app.use(aiRouter);
 app.use(createInternalRuntimeRouter(
   queueRuntime,
   ledger,
   internalWorkerToken,
-  distributedAnalysis
-    ? {
-        onIbmResult: (analysisId, artifactId, result) =>
-          distributedAnalysis!.onIbmResult(analysisId, artifactId, result),
-        onAiResult: (analysisId) =>
-          distributedAnalysis!.onAiResult(analysisId),
-      }
-    : undefined,
+  {
+    onIbmResult: (analysisId, artifactId, result) =>
+      distributedAnalysis.onIbmResult(analysisId, artifactId, result),
+    onAiResult: (analysisId) =>
+      distributedAnalysis.onAiResult(analysisId),
+  },
 ));
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' });
@@ -93,28 +81,26 @@ let isShuttingDown = false;
 let aiLeaseReaper: NodeJS.Timeout | null = null;
 let aiLeaseReaperRunning = false;
 
-if (distributedAnalysis) {
-  aiLeaseReaper = setInterval(() => {
-    if (aiLeaseReaperRunning) return;
-    aiLeaseReaperRunning = true;
-    void distributedAnalysis!.reapExpiredAiTargets()
-      .then(async (terminalAnalysisIds) => {
-        for (const analysisId of terminalAnalysisIds) {
-          await distributedAnalysis!.onAiResult(analysisId);
-        }
-      })
-      .catch((error: unknown) => {
-        logger.error(
-          { error: error instanceof Error ? error.message : String(error) },
-          'Distributed AI lease recovery failed',
-        );
-      })
-      .finally(() => {
-        aiLeaseReaperRunning = false;
-      });
-  }, 5_000);
-  aiLeaseReaper.unref();
-}
+aiLeaseReaper = setInterval(() => {
+  if (aiLeaseReaperRunning) return;
+  aiLeaseReaperRunning = true;
+  void distributedAnalysis.reapExpiredAiTargets()
+    .then(async (terminalAnalysisIds) => {
+      for (const analysisId of terminalAnalysisIds) {
+        await distributedAnalysis.onAiResult(analysisId);
+      }
+    })
+    .catch((error: unknown) => {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        'Distributed AI lease recovery failed',
+      );
+    })
+    .finally(() => {
+      aiLeaseReaperRunning = false;
+    });
+}, 5_000);
+aiLeaseReaper.unref();
 
 server.on('error', (error: Error) => {
   logger.error({ error: error.message, stack: error.stack }, 'Backend server error');

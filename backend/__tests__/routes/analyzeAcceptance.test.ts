@@ -236,7 +236,7 @@ describe('mocked file-to-report acceptance', () => {
     const report = await acceptedReport([]);
     expectIbmUnchanged(report);
     expect(report.advisoryReport.status).toBe('not_run');
-    expect(report.advisoryReport.models).toHaveLength(23);
+    expect(report.advisoryReport.models).toHaveLength(16);
     expect(
       report.advisoryReport.models.every(
         (model) => model.eligibility === 'eligible' && model.status === 'not_run',
@@ -264,7 +264,7 @@ describe('mocked file-to-report acceptance', () => {
     );
     expectIbmUnchanged(report);
     expect(report.advisoryReport.status).toBe('partial');
-    expect(report.advisoryReport.models).toHaveLength(23);
+    expect(report.advisoryReport.models).toHaveLength(16);
     expect(report.advisoryReport.models).toEqual(
       expect.arrayContaining(
         candidateModels.map(([, modelId]) =>

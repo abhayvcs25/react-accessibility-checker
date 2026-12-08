@@ -29,6 +29,46 @@ export class SharedAiRedisQuota {
     return result === 'OK';
   }
 
+  async reserveWhenAvailable(
+    providerId: string,
+    modelId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const key = `rac:ai:active:${providerId}:${modelId}`;
+    while (true) {
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error
+          ? signal.reason
+          : new Error('AI model quota reservation was cancelled.');
+      }
+      if (await this.reserve(providerId, modelId)) return;
+
+      const ttlMs = await this.connection.pttl(key);
+      const delayMs = ttlMs === -2
+        ? 0
+        : Math.max(50, Math.min(1_000, ttlMs > 0 ? ttlMs : 1_000));
+      if (delayMs === 0) continue;
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, delayMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          reject(
+            signal?.reason instanceof Error
+              ? signal.reason
+              : new Error('AI model quota reservation was cancelled.'),
+          );
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        if (signal?.aborted) onAbort();
+      });
+    }
+  }
+
   async release(providerId: string, modelId: string): Promise<void> {
     await this.connection.del(`rac:ai:active:${providerId}:${modelId}`);
   }
@@ -93,6 +133,40 @@ export class SharedAiRedisQuota {
   async close(): Promise<void> {
     await this.connection.quit();
   }
+}
+
+export async function submitAiTargetResult(
+  url: string,
+  init: RequestInit,
+  failureMessage = 'AI target result submission failed',
+  fetcher: typeof fetch = globalThis.fetch,
+): Promise<boolean> {
+  const response = await fetcher(url, init);
+  if (response.status === 409) {
+    try {
+      const body: unknown = await response.clone().json();
+      const staleOrCompletedCodes = new Set([
+        'AI_TARGET_RESULT_ALREADY_RECORDED',
+        'AI_TARGET_RESULT_ALREADY_COMPLETED',
+        'AI_TARGET_RESULT_STALE_ASSIGNMENT',
+      ]);
+      if (
+        typeof body === 'object' &&
+        body !== null &&
+        'code' in body &&
+        typeof body.code === 'string' &&
+        staleOrCompletedCodes.has(body.code)
+      ) {
+        return true;
+      }
+    } catch {
+      // The response is not the recognized idempotent conflict.
+    }
+  }
+  if (!response.ok) {
+    throw new Error(`${failureMessage} with HTTP ${response.status}.`);
+  }
+  return false;
 }
 
 export type StubQueueKind = 'ibm' | 'ai';
@@ -427,10 +501,12 @@ export async function runAiTargetWorker(
           throw new Error(`No adapter is configured for ${modelStatus.model.providerId}.`);
         }
         quota = new SharedAiRedisQuota(options.redisUrl);
-        quotaReserved = await quota.reserve(work.providerId, work.modelId);
-        if (!quotaReserved) {
-          throw new Error(`Shared AI quota lease is already active for ${work.modelId}.`);
-        }
+        await quota.reserveWhenAvailable(
+          work.providerId,
+          work.modelId,
+          providerAbort.signal,
+        );
+        quotaReserved = true;
 
         await quota.waitForProviderRequest(work.providerId, providerAbort.signal);
         if (heartbeatError) throw heartbeatError;
@@ -444,7 +520,7 @@ export async function runAiTargetWorker(
         }
         if (heartbeatTask) await heartbeatTask;
         if (heartbeatError) throw heartbeatError;
-        const submission = await fetch(
+        const alreadyRecorded = await submitAiTargetResult(
           `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
           {
             method: 'POST',
@@ -459,14 +535,13 @@ export async function runAiTargetWorker(
             }),
           },
         );
-        if (!submission.ok) {
-          throw new Error(`AI target result submission failed with HTTP ${submission.status}.`);
-        }
-        return { accepted: true };
+        return alreadyRecorded
+          ? { accepted: true, alreadyCompleted: true }
+          : { accepted: true };
       } catch (error) {
         if (workAccepted) {
           try {
-            const submission = await fetch(
+            const alreadyRecorded = await submitAiTargetResult(
               `${options.backendUrl}/api/internal/results/ai-target/${encodeURIComponent(payload.aiJobId)}`,
               {
                 method: 'POST',
@@ -482,9 +557,10 @@ export async function runAiTargetWorker(
                     : { name: 'Error', message: 'AI provider request failed.' },
                 }),
               },
+              'AI target failure submission failed',
             );
-            if (!submission.ok) {
-              throw new Error(`AI target failure submission failed with HTTP ${submission.status}.`);
+            if (alreadyRecorded) {
+              return { accepted: true, alreadyCompleted: true };
             }
           } catch (submissionError) {
             logger.error(

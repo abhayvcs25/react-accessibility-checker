@@ -13,10 +13,14 @@ import {
   type ProviderRequest,
   type ProviderTokenUsage,
 } from './contracts.js';
+import { extractJsonObjectText } from './assessmentValidation.js';
+import {
+  formatEmptyCompletionMessage,
+  getSanitizedUpstreamErrorMessage,
+} from './providerErrorUtils.js';
 
 const BLOCKRUN_SUPPORTED_MODEL_IDS = [
   'nvidia/nemotron-3.5-bolt',
-  'nvidia/nemotron-3-ultra-550b',
   'nvidia/nemotron-3-super-120b',
 ] as const satisfies readonly CandidateModelId[];
 
@@ -126,32 +130,35 @@ function classifyHttpError(
   providerCode: string | null,
   providerRequestId: string | null,
   retryAfterMs: number | null,
+  upstreamMessage: string | null,
 ): ProviderRequestError {
   const options = { statusCode, providerCode, providerRequestId };
+  const withStatus = (summary: string) =>
+    `${summary} (HTTP ${statusCode})${upstreamMessage ? `: ${upstreamMessage}` : ''}`;
   if (statusCode === 429) {
-    return requestError('rate_limited', 'BlockRun rate limit was reached.', {
+    return requestError('rate_limited', withStatus('BlockRun rate limit was reached.'), {
       ...options,
       retryable: true,
       retryAfterMs,
     });
   }
   if (statusCode === 401 || statusCode === 403) {
-    return requestError('authentication', 'BlockRun rejected the credentials.', options);
+    return requestError('authentication', withStatus('BlockRun rejected the credentials.'), options);
   }
   if ([400, 404, 413, 422].includes(statusCode)) {
-    return requestError('invalid_request', 'BlockRun rejected the request.', options);
+    return requestError('invalid_request', withStatus('BlockRun rejected the request.'), options);
   }
   if (statusCode === 402) {
-    return requestError('billing_required', 'BlockRun requires available account credit.', options);
+    return requestError('billing_required', withStatus('BlockRun requires available account credit.'), options);
   }
   if (statusCode >= 500) {
-    return requestError('unavailable', 'BlockRun is temporarily unavailable.', {
+    return requestError('unavailable', withStatus('BlockRun is temporarily unavailable.'), {
       ...options,
       retryable: true,
       retryAfterMs,
     });
   }
-  return requestError('unknown', 'BlockRun returned an unsuccessful response.', options);
+  return requestError('unknown', withStatus('BlockRun returned an unsuccessful response.'), options);
 }
 
 export function createBlockRunProviderAdapter(
@@ -196,6 +203,7 @@ export function createBlockRunProviderAdapter(
           model: request.modelId,
           messages: request.messages,
           max_tokens: request.maxOutputTokens,
+          chat_template_kwargs: { enable_thinking: false },
           response_format: {
             type: 'json_schema',
             json_schema: {
@@ -263,6 +271,7 @@ export function createBlockRunProviderAdapter(
             getErrorCode(body, apiKey),
             providerRequestId,
             getRetryAfterMs(response.headers.get('retry-after')),
+            getSanitizedUpstreamErrorMessage(body, apiKey),
           );
         }
         if (
@@ -290,9 +299,16 @@ export function createBlockRunProviderAdapter(
         }
         const text = choice.message.content;
         if (text.trim().length === 0) {
-          throw requestError('malformed_response', 'BlockRun returned an empty completion.', {
-            providerRequestId,
-          });
+          throw requestError(
+            'malformed_response',
+            formatEmptyCompletionMessage(
+              'BlockRun',
+              'blockrun',
+              request.modelId,
+              choice.finish_reason,
+            ),
+            { providerRequestId },
+          );
         }
         const common = {
           providerId: 'blockrun' as const,
@@ -302,14 +318,15 @@ export function createBlockRunProviderAdapter(
           usage: parseUsage(body.usage),
         };
         if (choice.finish_reason === 'stop') {
+          const jsonText = extractJsonObjectText(text);
           try {
-            JSON.parse(text);
+            JSON.parse(jsonText);
           } catch {
             throw requestError('malformed_response', 'BlockRun returned invalid JSON for a strict-schema request.', {
               providerRequestId,
             });
           }
-          return { ...common, status: 'complete', text } satisfies ProviderCompletion;
+          return { ...common, status: 'complete', text: jsonText } satisfies ProviderCompletion;
         }
         return {
           ...common,

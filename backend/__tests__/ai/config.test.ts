@@ -9,6 +9,7 @@ import {
   getProviderCredentialReadiness,
   getServerOptInState,
   isCandidateEligible,
+  isCandidateModelId,
   isModelEligible,
   requireEligibleModel,
   type CandidateModelId,
@@ -28,13 +29,11 @@ const expectedCloudflareModels: CandidateModelId[] = [
 ];
 const expectedBlockRunModels: CandidateModelId[] = [
   'nvidia/nemotron-3.5-bolt',
-  'nvidia/nemotron-3-ultra-550b',
   'nvidia/nemotron-3-super-120b',
 ];
 const expectedNvidiaNimModels: CandidateModelId[] = [
   'nvidia/nemotron-3.5-lightning-30b-a3b',
   'nvidia/nemotron-3.5-bolt-e4b',
-  'nvidia/nemotron-3.5-super-vl-120b-a12b',
 ];
 const expectedCohereModels: CandidateModelId[] = [
   'command-a-plus-05-2026',
@@ -43,18 +42,22 @@ const expectedCohereModels: CandidateModelId[] = [
 ];
 const expectedOpenRouterModels: CandidateModelId[] = [
   'nvidia/nemotron-3.5-lightning:free',
-  'nvidia/nemotron-3.5-super-vl:free',
-  'baidu/ernie-5.5-flash-preview:free',
 ];
 const expectedSeaLionModels: CandidateModelId[] = [
   'aisingapore/Qwen-SEA-LION-v4-32B-IT',
   'aisingapore/Gemma-SEA-LION-v4-27B-IT',
 ];
-const expectedDreamPromptingModels: CandidateModelId[] = [
+const expectedDreamPromptingModels: CandidateModelId[] = [];
+
+const retiredModelIds = [
   'groq/qwen/qwen3.6-27b',
   'google/gemini-3.1-flash-lite',
   'mistral/mistral-small-latest',
-];
+  'baidu/ernie-5.5-flash-preview:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3-ultra-550b',
+  'nvidia/nemotron-3.5-super-vl-120b-a12b',
+] as const;
 
 function makeVerifiedCandidate(
   overrides: Partial<ModelCandidate> = {},
@@ -111,6 +114,14 @@ describe('shared model catalog', () => {
     for (const modelId of expectedDreamPromptingModels) {
       expect(MODEL_CANDIDATES[modelId].providerId).toBe('dream-prompting');
     }
+  });
+
+  it('does not expose failed live-probe models as candidate IDs', () => {
+    for (const modelId of retiredModelIds) {
+      expect(isCandidateModelId(modelId)).toBe(false);
+      expect(Object.hasOwn(MODEL_CANDIDATES, modelId)).toBe(false);
+    }
+    expect(getEligibleModels()).toHaveLength(16);
   });
 
   it('records distinct documentation and account verification dimensions', () => {
@@ -198,12 +209,6 @@ describe('shared model catalog', () => {
       });
       expect(isModelEligible(modelId)).toBe(true);
     }
-    expect(
-      MODEL_CANDIDATES['nvidia/nemotron-3.5-super-vl-120b-a12b'],
-    ).toMatchObject({
-      runtimeVerificationStatus: 'verified',
-      eligibility: 'eligible',
-    });
     expect(AI_PROVIDERS.cohere).toMatchObject({
       endpoint: 'https://api.cohere.com/v2/chat',
       credentialEnv: ['COHERE_API_KEY'],
@@ -443,7 +448,7 @@ describe('shared model catalog', () => {
         expectedLimit,
       );
     }
-    expect(getEligibleModels()).toHaveLength(23);
+    expect(getEligibleModels()).toHaveLength(16);
     expect(requireEligibleModel('openai/gpt-oss-120b').modelId).toBe(
       'openai/gpt-oss-120b',
     );
@@ -808,7 +813,7 @@ describe('server-side provider credentials', () => {
   });
 
   it('keeps catalog eligibility independent from credential presence', () => {
-    expect(getEligibleModels()).toHaveLength(23);
+    expect(getEligibleModels()).toHaveLength(16);
     expect(getConfiguredEligibleModels({})).toHaveLength(0);
     expect(
       getProviderCredentialReadiness('groq', {
@@ -818,7 +823,7 @@ describe('server-side provider credentials', () => {
     expect(getConfiguredEligibleModels({
       GROQ_API_KEY: 'test-groq-secret-placeholder',
     })).toHaveLength(3);
-    expect(getEligibleModels()).toHaveLength(23);
+    expect(getEligibleModels()).toHaveLength(16);
   });
 
   it('reports missing Groq credentials without returning a secret value', () => {

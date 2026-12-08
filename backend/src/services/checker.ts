@@ -6,7 +6,6 @@ import type { ContextAdapterResult } from '../types/contextV2.js'
 import { MODEL_CANDIDATES } from '../ai/config.js'
 import { adaptContextSnapshotV2 } from './contextAdapterV2.js'
 import { extractHtmlContextResultV2 } from './contextExtractionV2.js'
-import { assessAdaptedContext } from './contextualAssessment.js'
 import {
   closeContextualAssessmentScheduler,
   runContextualAssessmentJobs,
@@ -96,26 +95,6 @@ async function ensureConfiguration(): Promise<void> {
   }
 
   await configurationPromise
-}
-
-async function getContextualAssessments(
-  result: ContextAdapterResult | undefined,
-): Promise<AnalyzeResponse['contextualAssessments']> {
-  try {
-    return await assessAdaptedContext(result)
-  } catch {
-    console.error(
-      'Contextual assessment failed; IBM accessibility results are unaffected.',
-    )
-    return {
-      modelId: 'not-configured',
-      modelRevision: 'provider-migration-pending',
-      inferenceStatus: 'failed',
-      modelLoaded: false,
-      assessments: [],
-      errorCode: 'contextual-assessment-failed',
-    }
-  }
 }
 
 function getIssueLevel(result: {
@@ -271,8 +250,6 @@ export function analyzeHtml(
         'Contextual AI scheduling failed; IBM accessibility results are unaffected.',
       )
     }
-    const contextualAssessments =
-      await getContextualAssessments(contextAdapter)
     const advisoryReport = aggregateAdvisoryReport(
       Object.values(MODEL_CANDIDATES),
       aiOutcomes,
@@ -287,8 +264,6 @@ export function analyzeHtml(
     logAnalysis('analysis completed', {
       filename,
       totalElapsedMilliseconds,
-      contextualStatus: contextualAssessments.inferenceStatus,
-      contextualAssessmentCount: contextualAssessments.assessments.length,
       advisoryModelCount: advisoryReport.models.length,
       advisoryFindingCount: advisoryReport.findings.length,
       aiSchedulerFailed,
@@ -311,7 +286,6 @@ export function analyzeHtml(
         manual,
       },
       issues,
-      contextualAssessments,
       advisoryReport,
     }
     setCache(cacheKey, response)

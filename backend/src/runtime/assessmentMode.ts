@@ -1,14 +1,14 @@
-export type AssessmentMode = 'local' | 'distributed';
+export type AssessmentMode = 'distributed';
 
 export function getAssessmentMode(
   environment: NodeJS.ProcessEnv = process.env,
 ): AssessmentMode {
-  const value = (environment.ASSESSMENT_MODE ?? 'local').trim().toLowerCase();
-  if (value === 'local' || value === 'distributed') {
+  const value = (environment.ASSESSMENT_MODE ?? 'distributed').trim().toLowerCase();
+  if (value === 'distributed') {
     return value;
   }
   throw new Error(
-    `ASSESSMENT_MODE must be "local" or "distributed"; received "${value}".`,
+    `ASSESSMENT_MODE must be "distributed"; received "${value}".`,
   );
 }
 

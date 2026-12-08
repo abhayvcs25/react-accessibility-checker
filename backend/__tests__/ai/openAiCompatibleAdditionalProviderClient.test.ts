@@ -93,7 +93,7 @@ afterEach(() => {
 
 describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
   it('pins OpenRouter to the assigned free model provider and strict schema', async () => {
-    const modelId: CandidateModelId = 'nvidia/nemotron-3.5-super-vl:free';
+    const modelId: CandidateModelId = 'nvidia/nemotron-3.5-lightning:free';
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse(completion(modelId)),
     );
@@ -114,6 +114,7 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
       model: modelId,
       max_tokens: 2_048,
       stream: false,
+      chat_template_kwargs: { enable_thinking: false },
       provider: {
         order: ['nvidia'],
         allow_fallbacks: false,
@@ -143,7 +144,15 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
   it('uses the SEA-LION OpenAI-compatible endpoint and rejects model mismatches', async () => {
     const modelId: CandidateModelId = 'aisingapore/Qwen-SEA-LION-v4-32B-IT';
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      jsonResponse(completion(modelId)),
+      jsonResponse({
+        ...completion(modelId),
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: '<think>Reasoning is omitted from the final result.</think>\n```json\n{"passed":true}\n```',
+          },
+        }],
+      }),
     );
     const adapter = createAdditionalOpenAiCompatibleProviderAdapter('sea-lion', {
       fetcher,
@@ -154,6 +163,7 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
     expect(fetcher.mock.calls[0][0]).toBe(AI_PROVIDERS['sea-lion'].endpoint);
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
       model: modelId,
+      chat_template_kwargs: { enable_thinking: false },
       response_format: {
         type: 'json_schema',
         json_schema: { strict: true, schema },
@@ -163,6 +173,7 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
       status: 'complete',
       providerId: 'sea-lion',
       modelId,
+      text: '{"passed":true}',
     });
 
     const mismatchFetcher = vi.fn<typeof fetch>().mockResolvedValue(
@@ -181,17 +192,9 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
     });
   });
 
-  it('pins DreamPrompting routes and validates resolved model and upstream provider', async () => {
-    const modelId: CandidateModelId = 'groq/qwen/qwen3.6-27b';
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      jsonResponse(
-        {
-          ...completion('qwen/qwen3.6-27b'),
-          provider: 'groq',
-        },
-        { headers: { 'x-served-by': 'groq' } },
-      ),
-    );
+  it('rejects DreamPrompting requests because no model routes remain eligible', async () => {
+    const modelId: CandidateModelId = 'openai/gpt-oss-20b';
+    const fetcher = vi.fn<typeof fetch>();
     const adapter = createAdditionalOpenAiCompatibleProviderAdapter(
       'dream-prompting',
       {
@@ -202,69 +205,19 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
       },
     );
 
-    const result = await adapter.complete(makeRequest(modelId));
-
-    expect(fetcher.mock.calls[0][0]).toBe(
-      AI_PROVIDERS['dream-prompting'].endpoint,
-    );
-    const init = fetcher.mock.calls[0][1];
-    expect(new Headers(init?.headers).get('authorization')).toBe(
-      'Bearer test-dream-prompting-key',
-    );
-    expect(new Headers(init?.headers).get('user-agent')).toBe(
-      'react-accessibility-checker/1.0',
-    );
-    expect(JSON.parse(String(init?.body))).toMatchObject({
-      model: modelId,
-      allow_fallback: false,
-      max_tokens: 2_048,
-      response_format: {
-        type: 'json_schema',
-        json_schema: {
-          name: 'accessibility_result',
-          strict: true,
-          schema,
-        },
-      },
-    });
-    expect(result).toMatchObject({
-      status: 'complete',
-      providerId: 'dream-prompting',
-      modelId,
-      text: '{"passed":true}',
-    });
-
-    const fallbackFetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      jsonResponse(
-        {
-          ...completion('qwen/qwen3.6-27b'),
-          provider: 'google',
-        },
-        { headers: { 'x-served-by': 'google' } },
-      ),
-    );
-    const fallbackAdapter = createAdditionalOpenAiCompatibleProviderAdapter(
-      'dream-prompting',
-      {
-        fetcher: fallbackFetcher,
-        environment: {
-          DREAMPROMPTING_API_KEY: 'test-dream-prompting-key',
-        },
-      },
-    );
-    await expect(
-      fallbackAdapter.complete(makeRequest(modelId)),
-    ).rejects.toMatchObject({
+    await expect(adapter.complete(makeRequest(modelId))).rejects.toMatchObject({
       name: 'ProviderRequestError',
+      message: 'This model is not enabled for the provider adapter.',
       metadata: {
         providerId: 'dream-prompting',
-        kind: 'malformed_response',
+        kind: 'invalid_request',
       },
     });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('does not send requests without credentials and maps rate limits', async () => {
-    const modelId: CandidateModelId = 'baidu/ernie-5.5-flash-preview:free';
+    const modelId: CandidateModelId = 'nvidia/nemotron-3.5-lightning:free';
     const noKeyFetcher = vi.fn<typeof fetch>();
     const noKeyAdapter = createAdditionalOpenAiCompatibleProviderAdapter('openrouter', {
       fetcher: noKeyFetcher,
@@ -293,6 +246,41 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
         retryable: true,
         retryAfterMs: 2_000,
       },
+      message: expect.stringContaining('HTTP 429'),
     });
+  });
+
+  it('includes HTTP 400 and a sanitized upstream message for rejected parameters', async () => {
+    const apiKey = 'test-openrouter-key';
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(
+        { error: { message: `Unsupported response_format ${apiKey}` } },
+        { status: 400 },
+      ),
+    );
+    const adapter = createAdditionalOpenAiCompatibleProviderAdapter('openrouter', {
+      fetcher,
+      environment: { OPENROUTER_API_KEY: apiKey },
+    });
+
+    let error: unknown;
+    try {
+      await adapter.complete(makeRequest('nvidia/nemotron-3.5-lightning:free'));
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({
+      metadata: {
+        kind: 'invalid_request',
+        statusCode: 400,
+      },
+      message: expect.stringContaining('HTTP 400'),
+    });
+    if (error instanceof Error) {
+      expect(error.message).toContain('Unsupported response_format [redacted]');
+      expect(error.message).not.toContain(apiKey);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

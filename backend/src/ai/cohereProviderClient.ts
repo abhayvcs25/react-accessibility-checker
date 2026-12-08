@@ -13,6 +13,10 @@ import {
   type ProviderRequest,
   type ProviderTokenUsage,
 } from './contracts.js';
+import { extractJsonObjectText } from './assessmentValidation.js';
+import { formatEmptyCompletionMessage } from './providerErrorUtils.js';
+
+const COHERE_MIN_REQUEST_TIMEOUT_MS = 120_000;
 
 const COHERE_MODEL_IDS = [
   'command-a-plus-05-2026',
@@ -165,12 +169,16 @@ function classifyHttpError(
 }
 
 function getTextContent(message: unknown): string | null {
-  if (!isRecord(message) || !Array.isArray(message.content)) return null;
+  if (!isRecord(message)) return null;
+  if (typeof message.content === 'string') return message.content;
+  if (!Array.isArray(message.content)) return null;
   const textBlocks = message.content.filter(
     (block): block is Record<string, unknown> =>
       isRecord(block) && block.type === 'text' && typeof block.text === 'string',
   );
-  return textBlocks.length === 1 ? String(textBlocks[0].text) : null;
+  return textBlocks.length > 0
+    ? textBlocks.map(({ text }) => String(text)).join('\n')
+    : null;
 }
 
 export function createCohereProviderAdapter(
@@ -216,6 +224,9 @@ export function createCohereProviderAdapter(
           model: request.modelId,
           messages: request.messages,
           max_tokens: request.maxOutputTokens,
+          ...(request.modelId.startsWith('command-a-')
+            ? { thinking: { type: 'disabled' } }
+            : {}),
           response_format: {
             type: 'json_object',
             schema: request.responseSchema.schema,
@@ -230,7 +241,7 @@ export function createCohereProviderAdapter(
       const timeout = setTimeout(() => {
         timeoutExpired = true;
         controller.abort();
-      }, request.timeoutMs);
+      }, Math.max(request.timeoutMs, COHERE_MIN_REQUEST_TIMEOUT_MS));
       const onAbort = () => controller.abort();
       request.signal?.addEventListener('abort', onAbort, { once: true });
       if (request.signal?.aborted) controller.abort();
@@ -295,9 +306,16 @@ export function createCohereProviderAdapter(
         }
         const text = getTextContent(body.message);
         if (text === null || !text.trim()) {
-          throw requestError('malformed_response', 'Cohere returned empty or non-text completion content.', {
-            providerRequestId,
-          });
+          throw requestError(
+            'malformed_response',
+            formatEmptyCompletionMessage(
+              'Cohere',
+              'cohere',
+              request.modelId,
+              body.finish_reason,
+            ),
+            { providerRequestId },
+          );
         }
         const common = {
           providerId: 'cohere' as const,
@@ -307,14 +325,15 @@ export function createCohereProviderAdapter(
           usage: parseUsage(body.usage),
         };
         if (body.finish_reason === 'COMPLETE' || body.finish_reason === 'STOP_SEQUENCE') {
+          const jsonText = extractJsonObjectText(text);
           try {
-            JSON.parse(text);
+            JSON.parse(jsonText);
           } catch {
             throw requestError('malformed_response', 'Cohere returned invalid JSON for a JSON Schema request.', {
               providerRequestId,
             });
           }
-          return { ...common, status: 'complete', text } satisfies ProviderCompletion;
+          return { ...common, status: 'complete', text: jsonText } satisfies ProviderCompletion;
         }
         return {
           ...common,

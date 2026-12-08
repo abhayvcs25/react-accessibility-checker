@@ -138,7 +138,7 @@ describe('AI status routes during provider migration', () => {
         providerConnectivityChecked: false,
       });
       const models = JSON.parse(body).models;
-      expect(models).toHaveLength(23);
+      expect(models).toHaveLength(16);
       expect(
         models.filter(
           (model: { providerId: string }) => model.providerId === 'blockrun',
@@ -146,13 +146,6 @@ describe('AI status routes during provider migration', () => {
       ).toMatchObject([
         {
           modelId: 'nvidia/nemotron-3.5-bolt',
-          eligibility: 'eligible',
-          operatorEnabled: true,
-          verificationStatus: 'verified',
-          runtimeVerificationStatus: 'verified',
-        },
-        {
-          modelId: 'nvidia/nemotron-3-ultra-550b',
           eligibility: 'eligible',
           operatorEnabled: true,
           verificationStatus: 'verified',
@@ -170,7 +163,7 @@ describe('AI status routes during provider migration', () => {
         models.filter(
           (model: { providerId: string }) => model.providerId === 'nvidia-nim',
         ),
-      ).toHaveLength(3);
+      ).toHaveLength(2);
       expect(
         models.filter(
           (model: { providerId: string }) => model.providerId === 'cohere',

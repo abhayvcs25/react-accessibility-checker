@@ -90,7 +90,6 @@ export const AI_PROVIDERS = {
       plan: 'catalog_free_models',
       allowedModelIds: [
         'nvidia/nemotron-3.5-bolt',
-        'nvidia/nemotron-3-ultra-550b',
         'nvidia/nemotron-3-super-120b',
       ],
       verificationDate: '2026-12-03',
@@ -117,13 +116,10 @@ export const AI_PROVIDERS = {
       allowedModelIds: [
         'nvidia/nemotron-3.5-lightning-30b-a3b',
         'nvidia/nemotron-3.5-bolt-e4b',
-        'nvidia/nemotron-3.5-super-vl-120b-a12b',
       ],
       verificationDate: '2026-12-03',
       billingNote:
         'Free-trial access and rate limits are account-specific; account-level cost and quota limits are not configured.',
-      routingNote:
-        'The super-vl private alias is accepted only when the response modelId matches the requested public model ID.',
     },
   },
   cohere: {
@@ -168,8 +164,6 @@ export const AI_PROVIDERS = {
       plan: 'free_models',
       allowedModelIds: [
         'nvidia/nemotron-3.5-lightning:free',
-        'nvidia/nemotron-3.5-super-vl:free',
-        'baidu/ernie-5.5-flash-preview:free',
       ],
       verificationDate: '2026-12-05',
       billingNote:
@@ -218,11 +212,7 @@ export const AI_PROVIDERS = {
       status: 'verified',
       source: 'operator_reported_runtime_test_and_dreamprompting_documentation',
       plan: 'free_account',
-      allowedModelIds: [
-        'groq/qwen/qwen3.6-27b',
-        'google/gemini-3.1-flash-lite',
-        'mistral/mistral-small-latest',
-      ],
+      allowedModelIds: [],
       verificationDate: '2026-12-05',
       billingNote:
         'DreamPrompting documents free API keys and shared rolling 24-hour account quotas. Bring-your-own-provider keys may be billed separately and are not included in the free quota.',
@@ -243,22 +233,15 @@ export type CandidateModelId =
   | '@cf/google/gemma-4-26b-a4b-it'
   | '@cf/ibm-granite/granite-4.0-h-micro'
   | 'nvidia/nemotron-3.5-bolt'
-  | 'nvidia/nemotron-3-ultra-550b'
   | 'nvidia/nemotron-3-super-120b'
   | 'nvidia/nemotron-3.5-lightning-30b-a3b'
   | 'nvidia/nemotron-3.5-bolt-e4b'
-  | 'nvidia/nemotron-3.5-super-vl-120b-a12b'
   | 'command-a-plus-05-2026'
   | 'command-a-03-2025'
   | 'command-r-plus-08-2024'
   | 'nvidia/nemotron-3.5-lightning:free'
-  | 'nvidia/nemotron-3.5-super-vl:free'
-  | 'baidu/ernie-5.5-flash-preview:free'
   | 'aisingapore/Qwen-SEA-LION-v4-32B-IT'
-  | 'aisingapore/Gemma-SEA-LION-v4-27B-IT'
-  | 'groq/qwen/qwen3.6-27b'
-  | 'google/gemini-3.1-flash-lite'
-  | 'mistral/mistral-small-latest';
+  | 'aisingapore/Gemma-SEA-LION-v4-27B-IT';
 
 const eligibleModelIdBrand: unique symbol = Symbol('eligible-model-id');
 export type EligibleModelId = CandidateModelId & {
@@ -645,42 +628,6 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
-  'nvidia/nemotron-3-ultra-550b': {
-    providerId: 'blockrun',
-    modelId: 'nvidia/nemotron-3-ultra-550b',
-    verificationStatus: 'verified',
-    verificationDate: '2026-12-07',
-    accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'verified',
-    accountEligibility: 'paid_usage_approved',
-    eligibility: 'eligible',
-    operatorEnabled: true,
-    contextTokens: 1_000_000,
-    maxInputTokens: null,
-    maxOutputTokens: 16_384,
-    outputLimitEvidence: 'provider_documented',
-    applicationMaxOutputTokens: 2_048,
-    publishedPricing: {
-      inputUsdPerMillionTokens: 0,
-      outputUsdPerMillionTokens: 0,
-      inputNeuronsPerMillionTokens: null,
-      outputNeuronsPerMillionTokens: null,
-    },
-    documentedCapabilities: {
-      ...unconfirmedCapabilities,
-      apiParameters: {
-        ...unconfirmedCapabilities.apiParameters,
-        responseFormat: 'documented',
-      },
-      jsonSchemaParameter: 'documented',
-      strictJsonSchemaParameter: 'documented',
-      strictJsonSchemaModelSupport: 'provisional',
-    },
-    requiredStructuredOutput: 'strict_json_schema',
-    structuredOutput: 'strict_json_schema',
-    eligibilityReason: operatorVerifiedEligibilityReason,
-    accountLimits: blockedCloudflareLimits,
-  },
   'nvidia/nemotron-3-super-120b': {
     providerId: 'blockrun',
     modelId: 'nvidia/nemotron-3-super-120b',
@@ -759,45 +706,6 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
   'nvidia/nemotron-3.5-bolt-e4b': {
     providerId: 'nvidia-nim',
     modelId: 'nvidia/nemotron-3.5-bolt-e4b',
-    verificationStatus: 'verified',
-    verificationDate: '2026-12-07',
-    accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'verified',
-    accountEligibility: 'paid_usage_approved',
-    eligibility: 'eligible',
-    operatorEnabled: true,
-    contextTokens: 32_000,
-    contextLimitEvidence: 'application_cap',
-    maxInputTokens: null,
-    maxOutputTokens: 2_048,
-    outputLimitEvidence: 'application_cap',
-    applicationMaxOutputTokens: 2_048,
-    publishedPricing: {
-      inputUsdPerMillionTokens: null,
-      outputUsdPerMillionTokens: null,
-      inputNeuronsPerMillionTokens: null,
-      outputNeuronsPerMillionTokens: null,
-    },
-    documentedCapabilities: {
-      ...unconfirmedCapabilities,
-      apiParameters: {
-        ...unconfirmedCapabilities.apiParameters,
-        maxTokens: 'documented',
-        responseFormat: 'provisional',
-      },
-      jsonSchemaModelSupport: 'provisional',
-      jsonSchemaParameter: 'provisional',
-      strictJsonSchemaParameter: 'provisional',
-      strictJsonSchemaModelSupport: 'provisional',
-    },
-    requiredStructuredOutput: 'strict_json_schema',
-    structuredOutput: 'strict_json_schema',
-    eligibilityReason: operatorVerifiedEligibilityReason,
-    accountLimits: blockedCloudflareLimits,
-  },
-  'nvidia/nemotron-3.5-super-vl-120b-a12b': {
-    providerId: 'nvidia-nim',
-    modelId: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
     verificationStatus: 'verified',
     verificationDate: '2026-12-07',
     accountVerificationStatus: 'verified',
@@ -1001,82 +909,6 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: blockedCloudflareLimits,
   },
-  'nvidia/nemotron-3.5-super-vl:free': {
-    providerId: 'openrouter',
-    modelId: 'nvidia/nemotron-3.5-super-vl:free',
-    verificationStatus: 'verified',
-    verificationDate: '2026-12-07',
-    accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'verified',
-    accountEligibility: 'paid_usage_approved',
-    eligibility: 'eligible',
-    operatorEnabled: true,
-    contextTokens: 1_000_000,
-    maxInputTokens: 868_928,
-    maxOutputTokens: 131_072,
-    outputLimitEvidence: 'provider_documented',
-    applicationMaxOutputTokens: 2_048,
-    publishedPricing: {
-      inputUsdPerMillionTokens: 0,
-      outputUsdPerMillionTokens: 0,
-      inputNeuronsPerMillionTokens: null,
-      outputNeuronsPerMillionTokens: null,
-    },
-    documentedCapabilities: {
-      ...unconfirmedCapabilities,
-      apiParameters: {
-        ...unconfirmedCapabilities.apiParameters,
-        maxTokens: 'documented',
-        responseFormat: 'documented',
-      },
-      jsonSchemaParameter: 'documented',
-      jsonSchemaModelSupport: 'documented',
-      strictJsonSchemaParameter: 'documented',
-      strictJsonSchemaModelSupport: 'documented',
-    },
-    requiredStructuredOutput: 'strict_json_schema',
-    structuredOutput: 'strict_json_schema',
-    eligibilityReason: operatorVerifiedEligibilityReason,
-    accountLimits: blockedCloudflareLimits,
-  },
-  'baidu/ernie-5.5-flash-preview:free': {
-    providerId: 'openrouter',
-    modelId: 'baidu/ernie-5.5-flash-preview:free',
-    verificationStatus: 'verified',
-    verificationDate: '2026-12-07',
-    accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'verified',
-    accountEligibility: 'paid_usage_approved',
-    eligibility: 'eligible',
-    operatorEnabled: true,
-    contextTokens: 1_024_000,
-    maxInputTokens: null,
-    maxOutputTokens: 921_600,
-    outputLimitEvidence: 'provider_documented',
-    applicationMaxOutputTokens: 2_048,
-    publishedPricing: {
-      inputUsdPerMillionTokens: 0,
-      outputUsdPerMillionTokens: 0,
-      inputNeuronsPerMillionTokens: null,
-      outputNeuronsPerMillionTokens: null,
-    },
-    documentedCapabilities: {
-      ...unconfirmedCapabilities,
-      apiParameters: {
-        ...unconfirmedCapabilities.apiParameters,
-        maxTokens: 'documented',
-        responseFormat: 'documented',
-      },
-      jsonSchemaParameter: 'documented',
-      jsonSchemaModelSupport: 'documented',
-      strictJsonSchemaParameter: 'documented',
-      strictJsonSchemaModelSupport: 'documented',
-    },
-    requiredStructuredOutput: 'strict_json_schema',
-    structuredOutput: 'strict_json_schema',
-    eligibilityReason: operatorVerifiedEligibilityReason,
-    accountLimits: blockedCloudflareLimits,
-  },
   'aisingapore/Qwen-SEA-LION-v4-32B-IT': {
     providerId: 'sea-lion',
     modelId: 'aisingapore/Qwen-SEA-LION-v4-32B-IT',
@@ -1158,135 +990,6 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     eligibilityReason: operatorVerifiedEligibilityReason,
     accountLimits: {
       requestsPerMinute: 10,
-      requestsPerDay: null,
-      tokensPerMinute: null,
-      tokensPerDay: null,
-    },
-  },
-  'groq/qwen/qwen3.6-27b': {
-    providerId: 'dream-prompting',
-    modelId: 'groq/qwen/qwen3.6-27b',
-    verificationStatus: 'verified',
-    verificationDate: '2026-12-07',
-    accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'verified',
-    accountEligibility: 'paid_usage_approved',
-    eligibility: 'eligible',
-    operatorEnabled: true,
-    contextTokens: 40_192,
-    maxInputTokens: 32_000,
-    maxOutputTokens: 8_192,
-    outputLimitEvidence: 'provider_documented',
-    applicationMaxOutputTokens: 2_048,
-    publishedPricing: {
-      inputUsdPerMillionTokens: null,
-      outputUsdPerMillionTokens: null,
-      inputNeuronsPerMillionTokens: null,
-      outputNeuronsPerMillionTokens: null,
-    },
-    documentedCapabilities: {
-      ...unconfirmedCapabilities,
-      apiParameters: {
-        ...unconfirmedCapabilities.apiParameters,
-        maxTokens: 'documented',
-        responseFormat: 'provisional',
-      },
-      jsonSchemaParameter: 'provisional',
-      jsonSchemaModelSupport: 'provisional',
-      strictJsonSchemaParameter: 'provisional',
-      strictJsonSchemaModelSupport: 'provisional',
-    },
-    requiredStructuredOutput: 'strict_json_schema',
-    structuredOutput: 'strict_json_schema',
-    eligibilityReason: operatorVerifiedEligibilityReason,
-    accountLimits: {
-      requestsPerMinute: null,
-      requestsPerDay: null,
-      tokensPerMinute: null,
-      tokensPerDay: null,
-    },
-  },
-  'google/gemini-3.1-flash-lite': {
-    providerId: 'dream-prompting',
-    modelId: 'google/gemini-3.1-flash-lite',
-    verificationStatus: 'verified',
-    verificationDate: '2026-12-07',
-    accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'verified',
-    accountEligibility: 'paid_usage_approved',
-    eligibility: 'eligible',
-    operatorEnabled: true,
-    contextTokens: 40_192,
-    maxInputTokens: 32_000,
-    maxOutputTokens: 8_192,
-    outputLimitEvidence: 'provider_documented',
-    applicationMaxOutputTokens: 2_048,
-    publishedPricing: {
-      inputUsdPerMillionTokens: null,
-      outputUsdPerMillionTokens: null,
-      inputNeuronsPerMillionTokens: null,
-      outputNeuronsPerMillionTokens: null,
-    },
-    documentedCapabilities: {
-      ...unconfirmedCapabilities,
-      apiParameters: {
-        ...unconfirmedCapabilities.apiParameters,
-        maxTokens: 'documented',
-        responseFormat: 'provisional',
-      },
-      jsonSchemaParameter: 'provisional',
-      jsonSchemaModelSupport: 'provisional',
-      strictJsonSchemaParameter: 'provisional',
-      strictJsonSchemaModelSupport: 'provisional',
-    },
-    requiredStructuredOutput: 'strict_json_schema',
-    structuredOutput: 'strict_json_schema',
-    eligibilityReason: operatorVerifiedEligibilityReason,
-    accountLimits: {
-      requestsPerMinute: null,
-      requestsPerDay: null,
-      tokensPerMinute: null,
-      tokensPerDay: null,
-    },
-  },
-  'mistral/mistral-small-latest': {
-    providerId: 'dream-prompting',
-    modelId: 'mistral/mistral-small-latest',
-    verificationStatus: 'verified',
-    verificationDate: '2026-12-07',
-    accountVerificationStatus: 'verified',
-    runtimeVerificationStatus: 'verified',
-    accountEligibility: 'paid_usage_approved',
-    eligibility: 'eligible',
-    operatorEnabled: true,
-    contextTokens: 40_192,
-    maxInputTokens: 32_000,
-    maxOutputTokens: 8_192,
-    outputLimitEvidence: 'provider_documented',
-    applicationMaxOutputTokens: 2_048,
-    publishedPricing: {
-      inputUsdPerMillionTokens: null,
-      outputUsdPerMillionTokens: null,
-      inputNeuronsPerMillionTokens: null,
-      outputNeuronsPerMillionTokens: null,
-    },
-    documentedCapabilities: {
-      ...unconfirmedCapabilities,
-      apiParameters: {
-        ...unconfirmedCapabilities.apiParameters,
-        maxTokens: 'documented',
-        responseFormat: 'provisional',
-      },
-      jsonSchemaParameter: 'provisional',
-      jsonSchemaModelSupport: 'provisional',
-      strictJsonSchemaParameter: 'provisional',
-      strictJsonSchemaModelSupport: 'provisional',
-    },
-    requiredStructuredOutput: 'strict_json_schema',
-    structuredOutput: 'strict_json_schema',
-    eligibilityReason: operatorVerifiedEligibilityReason,
-    accountLimits: {
-      requestsPerMinute: null,
       requestsPerDay: null,
       tokensPerMinute: null,
       tokensPerDay: null,

@@ -336,19 +336,31 @@ describe('internal runtime transport', () => {
     expect(ledger.getAiTargetJobPayload('ai-assignment-job')?.status).toBe('in_progress');
 
     const completion = {
-      targetId: 'target-ai-assignment',
-      providerId: 'groq',
-      modelId: 'openai/gpt-oss-120b',
       results: ['BUTTON-PURPOSE-CLARITY', 'BUTTON-NAME-AMBIGUITY'].map((ruleId) => ({
         targetId: 'target-ai-assignment',
         ruleId,
-        status: 'insufficient_context',
-        explanation: 'Insufficient context: deterministic fake-provider result.',
+        result: 'incomplete',
+        reason: 'Deterministic fake-provider result.',
         evidenceRefs: [],
-        providerId: 'groq',
-        modelId: 'openai/gpt-oss-120b',
       })),
     };
+    const staleResult = await fetch(
+      `${baseUrl}/api/internal/results/ai-target/ai-assignment-job`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...assignmentBody,
+          fencingToken: 'stale-fence-token',
+          completion: { status: 'complete', text: JSON.stringify(completion) },
+        }),
+      },
+    );
+    expect(staleResult.status).toBe(409);
+    await expect(staleResult.json()).resolves.toMatchObject({
+      code: 'AI_TARGET_RESULT_STALE_ASSIGNMENT',
+    });
+
     const result = await fetch(
       `${baseUrl}/api/internal/results/ai-target/ai-assignment-job`,
       {
@@ -367,6 +379,22 @@ describe('internal runtime transport', () => {
     expect(ledger.getDistributedAiOutcomeRecords('analysis-ai-assignment')[0]?.results)
       .toHaveLength(2);
 
+    const duplicateResult = await fetch(
+      `${baseUrl}/api/internal/results/ai-target/ai-assignment-job`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...assignmentBody,
+          completion: { status: 'complete', text: JSON.stringify(completion) },
+        }),
+      },
+    );
+    expect(duplicateResult.status).toBe(409);
+    await expect(duplicateResult.json()).resolves.toMatchObject({
+      code: 'AI_TARGET_RESULT_ALREADY_RECORDED',
+    });
+
     ledger.close();
     ledger = new BatchLedger({
       filePath: join(temporaryDirectory, 'ledger.sqlite'),
@@ -377,6 +405,8 @@ describe('internal runtime transport', () => {
     expect(recovered).toMatchObject({
       jobId: 'ai-assignment-job',
       status: 'succeeded',
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-120b',
       attemptCount: 1,
       attemptedModelIds: ['openai/gpt-oss-120b'],
       results: [

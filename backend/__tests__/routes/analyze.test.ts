@@ -24,13 +24,6 @@ const responseBody = {
     manual: 0,
   },
   issues: [],
-  contextualAssessments: {
-    modelId: 'not-configured',
-    modelRevision: 'provider-migration-pending',
-    inferenceStatus: 'not_invoked_no_targets',
-    modelLoaded: false,
-    assessments: [],
-  },
   advisoryReport: {
     status: 'not_run',
     models: [],

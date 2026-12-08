@@ -187,21 +187,16 @@ function fakeProviderCompletion(
     },
     status: 'complete',
     text: JSON.stringify({
-      targetId: context.targetId,
-      providerId: fakeProviderId,
-      modelId: request.modelId,
       results: context.ruleIds.map((ruleId) => ({
         targetId: context.targetId,
         ruleId,
-        status: context.status,
-        explanation: context.status === 'insufficient_context'
-          ? 'Insufficient context: deterministic fake provider cannot resolve the rule.'
-          : 'Not violation: deterministic fake provider found no issue in the evidence.',
+        result: context.status === 'insufficient_context' ? 'incomplete' : 'pass',
+        ...(context.status === 'insufficient_context'
+          ? { reason: 'Deterministic fake provider cannot resolve the rule.' }
+          : { message: 'Deterministic fake provider found no issue in the evidence.' }),
         evidenceRefs: context.status === 'insufficient_context'
           ? []
           : context.evidenceRefIds.slice(0, 1),
-        providerId: fakeProviderId,
-        modelId: request.modelId,
       })),
     }),
   };

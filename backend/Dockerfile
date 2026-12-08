@@ -17,7 +17,7 @@ COPY .achecker.container.yml ./.achecker.yml
 RUN npm run build
 
 ENV NODE_ENV=production
-ENV ASSESSMENT_MODE=local
+ENV ASSESSMENT_MODE=distributed
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 EXPOSE 3001

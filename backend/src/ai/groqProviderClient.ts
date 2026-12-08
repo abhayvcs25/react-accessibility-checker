@@ -10,9 +10,15 @@ import {
   type ProviderAdapter,
   type ProviderCompletion,
   type ProviderErrorKind,
+  type ProviderMessage,
   type ProviderRequest,
   type ProviderTokenUsage,
 } from './contracts.js';
+import { extractJsonObjectText } from './assessmentValidation.js';
+import {
+  formatEmptyCompletionMessage,
+  getSanitizedUpstreamErrorMessage,
+} from './providerErrorUtils.js';
 
 const GROQ_SUPPORTED_MODEL_IDS = [
   'openai/gpt-oss-120b',
@@ -34,6 +40,23 @@ function isGroqSupportedModel(
 ): modelId is (typeof GROQ_SUPPORTED_MODEL_IDS)[number] {
   return GROQ_SUPPORTED_MODEL_IDS.some(
     (supportedModelId) => supportedModelId === modelId,
+  );
+}
+
+function addSchemaToPrompt(
+  messages: readonly ProviderMessage[],
+  schema: Record<string, unknown>,
+): ProviderMessage[] {
+  const instruction =
+    `Return only one JSON object that conforms to this JSON Schema:\n${JSON.stringify(schema)}`;
+  const systemIndex = messages.findIndex((message) => message.role === 'system');
+  if (systemIndex < 0) {
+    return [{ role: 'system', content: instruction }, ...messages];
+  }
+  return messages.map((message, index) =>
+    index === systemIndex
+      ? { ...message, content: `${message.content}\n\n${instruction}` }
+      : message,
   );
 }
 
@@ -79,14 +102,14 @@ function safeProviderRequestId(value: unknown, secret: string): string | null {
 
 function getProviderErrorDetails(value: unknown, secret: string): {
   providerCode: string | null;
+  message: string | null;
 } {
-  if (!isRecord(value) || !isRecord(value.error)) {
-    return { providerCode: null };
-  }
+  const error = isRecord(value) && isRecord(value.error) ? value.error : null;
   return {
     providerCode:
-      safeProviderCode(value.error.code, secret) ??
-      safeProviderCode(value.error.type, secret),
+      safeProviderCode(error?.code, secret) ??
+      safeProviderCode(error?.type, secret),
+    message: getSanitizedUpstreamErrorMessage(value, secret),
   };
 }
 
@@ -184,15 +207,15 @@ function parseCompletionBody(
     );
   }
   const text = choice.message.content ?? '';
+  const finishReason = choice.finish_reason;
   if (text.trim().length === 0) {
     throw requestError(
       'malformed_response',
-      'Groq returned an empty completion.',
+      formatEmptyCompletionMessage('Groq', 'groq', modelId, finishReason),
       { providerRequestId: responseRequestId },
     );
   }
 
-  const finishReason = choice.finish_reason;
   const providerRequestId =
     safeProviderRequestId(value.id, apiKey) ?? responseRequestId;
   const common = {
@@ -204,8 +227,9 @@ function parseCompletionBody(
   };
 
   if (finishReason === 'stop') {
+    const jsonText = extractJsonObjectText(text);
     try {
-      JSON.parse(text);
+      JSON.parse(jsonText);
     } catch {
       throw requestError(
         'malformed_response',
@@ -213,7 +237,7 @@ function parseCompletionBody(
         { providerRequestId },
       );
     }
-    return { ...common, status: 'complete', text };
+    return { ...common, status: 'complete', text: jsonText };
   }
   const reason =
     finishReason === 'length'
@@ -247,7 +271,10 @@ function classifyHttpError(
   retryAfterMs: number | null,
   apiKey: string,
 ): ProviderRequestError {
-  const { providerCode } = getProviderErrorDetails(body, apiKey);
+  const { providerCode, message: upstreamMessage } =
+    getProviderErrorDetails(body, apiKey);
+  const withStatus = (summary: string) =>
+    `${summary} (HTTP ${statusCode})${upstreamMessage ? `: ${upstreamMessage}` : ''}`;
   const normalizedCode = providerCode?.toLowerCase();
   const isQuotaError =
     normalizedCode === 'insufficient_quota' ||
@@ -256,7 +283,7 @@ function classifyHttpError(
   if (isQuotaError) {
     return requestError(
       'quota_exhausted',
-      'Groq rejected the request because the available quota is exhausted.',
+      withStatus('Groq rejected the request because the available quota is exhausted.'),
       {
         statusCode,
         providerCode,
@@ -265,7 +292,7 @@ function classifyHttpError(
     );
   }
   if (statusCode === 429) {
-    return requestError('rate_limited', 'Groq rate limit was reached.', {
+    return requestError('rate_limited', withStatus('Groq rate limit was reached.'), {
       retryable: true,
       statusCode,
       providerCode,
@@ -274,28 +301,28 @@ function classifyHttpError(
     });
   }
   if (statusCode === 401 || statusCode === 403) {
-    return requestError('authentication', 'Groq rejected the credentials.', {
+    return requestError('authentication', withStatus('Groq rejected the credentials.'), {
       statusCode,
       providerCode,
       providerRequestId: responseRequestId,
     });
   }
   if ([400, 404, 413, 422].includes(statusCode)) {
-    return requestError('invalid_request', 'Groq rejected the request.', {
+    return requestError('invalid_request', withStatus('Groq rejected the request.'), {
       statusCode,
       providerCode,
       providerRequestId: responseRequestId,
     });
   }
   if (statusCode >= 500 || statusCode === 498) {
-    return requestError('unavailable', 'Groq is temporarily unavailable.', {
+    return requestError('unavailable', withStatus('Groq is temporarily unavailable.'), {
       retryable: true,
       statusCode,
       providerCode,
       providerRequestId: responseRequestId,
     });
   }
-  return requestError('unknown', 'Groq returned an unsuccessful response.', {
+  return requestError('unknown', withStatus('Groq returned an unsuccessful response.'), {
     statusCode,
     providerCode,
     providerRequestId: responseRequestId,
@@ -352,25 +379,35 @@ export function createGroqProviderAdapter(
         );
       }
 
+      const strictJsonSchemaSupported =
+        candidate.documentedCapabilities.strictJsonSchemaModelSupport ===
+        'documented';
+      const usesJsonObjectMode = !strictJsonSchemaSupported;
       let requestBody: string;
       try {
+        const messages = usesJsonObjectMode
+          ? addSchemaToPrompt(request.messages, request.responseSchema.schema)
+          : request.messages;
         requestBody = JSON.stringify({
           model: request.modelId,
-          messages: request.messages,
+          messages,
           max_completion_tokens: request.maxOutputTokens,
-          reasoning_effort: 'low',
-          include_reasoning: false,
-          response_format: {
-            type: 'json_schema',
-            json_schema: {
-              name: request.responseSchema.name,
-              ...(request.responseSchema.description
-                ? { description: request.responseSchema.description }
-                : {}),
-              schema: request.responseSchema.schema,
-              strict: true,
-            },
-          },
+          ...(modelId.startsWith('openai/gpt-oss-')
+            ? { reasoning_effort: 'low', include_reasoning: false }
+            : { reasoning_effort: 'none' }),
+          response_format: usesJsonObjectMode
+            ? { type: 'json_object' }
+            : {
+                type: 'json_schema',
+                json_schema: {
+                  name: request.responseSchema.name,
+                  ...(request.responseSchema.description
+                    ? { description: request.responseSchema.description }
+                    : {}),
+                  schema: request.responseSchema.schema,
+                  strict: true,
+                },
+              },
         });
       } catch {
         throw requestError(

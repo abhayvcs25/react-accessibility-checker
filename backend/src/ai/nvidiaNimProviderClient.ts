@@ -13,11 +13,15 @@ import {
   type ProviderRequest,
   type ProviderTokenUsage,
 } from './contracts.js';
+import { extractJsonObjectText } from './assessmentValidation.js';
+import {
+  formatEmptyCompletionMessage,
+  getSanitizedUpstreamErrorMessage,
+} from './providerErrorUtils.js';
 
 const NVIDIA_NIM_MODEL_IDS = [
   'nvidia/nemotron-3.5-lightning-30b-a3b',
   'nvidia/nemotron-3.5-bolt-e4b',
-  'nvidia/nemotron-3.5-super-vl-120b-a12b',
 ] as const satisfies readonly CandidateModelId[];
 
 interface NvidiaNimClientOptions {
@@ -33,18 +37,6 @@ function isSupportedModel(
   modelId: CandidateModelId,
 ): modelId is (typeof NVIDIA_NIM_MODEL_IDS)[number] {
   return NVIDIA_NIM_MODEL_IDS.some((id) => id === modelId);
-}
-
-function matchesResolvedModel(
-  body: Record<string, unknown>,
-  requestedModelId: CandidateModelId,
-): boolean {
-  if (body.model === requestedModelId) return true;
-  return (
-    requestedModelId === 'nvidia/nemotron-3.5-super-vl-120b-a12b' &&
-    body.model === 'private/nvidia/nemotron-3.5-super-120b-a12b' &&
-    body.modelId === requestedModelId
-  );
 }
 
 function requestError(
@@ -136,32 +128,35 @@ function classifyHttpError(
   providerCode: string | null,
   providerRequestId: string | null,
   retryAfterMs: number | null,
+  upstreamMessage: string | null,
 ): ProviderRequestError {
   const options = { statusCode, providerCode, providerRequestId };
+  const withStatus = (summary: string) =>
+    `${summary} (HTTP ${statusCode})${upstreamMessage ? `: ${upstreamMessage}` : ''}`;
   if (statusCode === 429) {
-    return requestError('rate_limited', 'NVIDIA NIM rate limit was reached.', {
+    return requestError('rate_limited', withStatus('NVIDIA NIM rate limit was reached.'), {
       ...options,
       retryable: true,
       retryAfterMs,
     });
   }
   if (statusCode === 401 || statusCode === 403) {
-    return requestError('authentication', 'NVIDIA NIM rejected the credentials.', options);
+    return requestError('authentication', withStatus('NVIDIA NIM rejected the credentials.'), options);
   }
   if (statusCode === 402) {
-    return requestError('billing_required', 'NVIDIA NIM requires available account credit.', options);
+    return requestError('billing_required', withStatus('NVIDIA NIM requires available account credit.'), options);
   }
   if ([400, 404, 413, 422].includes(statusCode)) {
-    return requestError('invalid_request', 'NVIDIA NIM rejected the request.', options);
+    return requestError('invalid_request', withStatus('NVIDIA NIM rejected the request.'), options);
   }
   if (statusCode >= 500) {
-    return requestError('unavailable', 'NVIDIA NIM is temporarily unavailable.', {
+    return requestError('unavailable', withStatus('NVIDIA NIM is temporarily unavailable.'), {
       ...options,
       retryable: true,
       retryAfterMs,
     });
   }
-  return requestError('unknown', 'NVIDIA NIM returned an unsuccessful response.', options);
+  return requestError('unknown', withStatus('NVIDIA NIM returned an unsuccessful response.'), options);
 }
 
 export function createNvidiaNimProviderAdapter(
@@ -206,6 +201,7 @@ export function createNvidiaNimProviderAdapter(
           model: request.modelId,
           messages: request.messages,
           max_tokens: request.maxOutputTokens,
+          chat_template_kwargs: { enable_thinking: false },
           response_format: {
             type: 'json_schema',
             json_schema: {
@@ -273,11 +269,12 @@ export function createNvidiaNimProviderAdapter(
             getErrorCode(body, apiKey),
             providerRequestId,
             getRetryAfterMs(response.headers.get('retry-after')),
+            getSanitizedUpstreamErrorMessage(body, apiKey),
           );
         }
         if (
           !isRecord(body) ||
-          !matchesResolvedModel(body, request.modelId) ||
+          body.model !== request.modelId ||
           !Array.isArray(body.choices) ||
           body.choices.length === 0
         ) {
@@ -300,9 +297,16 @@ export function createNvidiaNimProviderAdapter(
         }
         const text = choice.message.content;
         if (!text.trim()) {
-          throw requestError('malformed_response', 'NVIDIA NIM returned an empty completion.', {
-            providerRequestId,
-          });
+          throw requestError(
+            'malformed_response',
+            formatEmptyCompletionMessage(
+              'NVIDIA NIM',
+              'nvidia-nim',
+              request.modelId,
+              choice.finish_reason,
+            ),
+            { providerRequestId },
+          );
         }
         const common = {
           providerId: 'nvidia-nim' as const,
@@ -312,14 +316,15 @@ export function createNvidiaNimProviderAdapter(
           usage: parseUsage(body.usage),
         };
         if (choice.finish_reason === 'stop') {
+          const jsonText = extractJsonObjectText(text);
           try {
-            JSON.parse(text);
+            JSON.parse(jsonText);
           } catch {
             throw requestError('malformed_response', 'NVIDIA NIM returned invalid JSON for a strict-schema request.', {
               providerRequestId,
             });
           }
-          return { ...common, status: 'complete', text } satisfies ProviderCompletion;
+          return { ...common, status: 'complete', text: jsonText } satisfies ProviderCompletion;
         }
         return {
           ...common,

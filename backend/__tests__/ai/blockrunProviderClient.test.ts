@@ -118,6 +118,7 @@ describe('BlockRun provider adapter', () => {
         { role: 'user', content: 'Check the supplied content.' },
       ],
       max_tokens: 2_048,
+      chat_template_kwargs: { enable_thinking: false },
       response_format: {
         type: 'json_schema',
         json_schema: {
@@ -177,7 +178,7 @@ describe('BlockRun provider adapter', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('classifies BlockRun account-credit responses without exposing provider bodies', async () => {
+  it('includes the HTTP status and sanitized upstream account-credit message', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse(
         { error: { code: 'payment_required', message: 'private error text' } },
@@ -191,7 +192,7 @@ describe('BlockRun provider adapter', () => {
 
     await expect(adapter.complete(makeRequest())).rejects.toMatchObject({
       name: 'ProviderRequestError',
-      message: 'BlockRun requires available account credit.',
+      message: 'BlockRun requires available account credit. (HTTP 402): private error text',
       metadata: {
         kind: 'billing_required',
         statusCode: 402,
@@ -288,6 +289,28 @@ describe('BlockRun provider adapter', () => {
     await expect(invalidJsonAdapter.complete(makeRequest())).rejects.toMatchObject({
       name: 'ProviderRequestError',
       metadata: { kind: 'malformed_response' },
+    });
+  });
+
+  it('includes finish reason and route identity when output is empty from length exhaustion', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(completion(modelId, {
+        choices: [{
+          finish_reason: 'length',
+          message: { content: '' },
+        }],
+      })),
+    );
+    const adapter = createBlockRunProviderAdapter({
+      fetcher,
+      environment: { BLOCKRUN_API_KEY: apiKey },
+    });
+
+    await expect(adapter.complete(makeRequest())).rejects.toMatchObject({
+      name: 'ProviderRequestError',
+      message: expect.stringContaining(
+        'finish_reason=length; providerId=blockrun; modelId=nvidia/nemotron-3.5-bolt',
+      ),
     });
   });
 });

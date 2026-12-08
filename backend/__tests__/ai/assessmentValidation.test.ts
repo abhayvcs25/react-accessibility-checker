@@ -63,6 +63,17 @@ describe('shared assessment normalization and validation', () => {
     });
   });
 
+  it('strips reasoning blocks and Markdown fences before parsing the JSON object', () => {
+    const parsed = parseAssessmentResponse(
+      '<think>Inspect the evidence before responding.</think>\n' +
+        'Result:\n```json\n' +
+        JSON.stringify(assessment()) +
+        '\n```',
+    );
+
+    expect(parsed).toEqual(assessment());
+  });
+
   it('distinguishes empty, malformed, and oversized output', () => {
     expectFailure(() => parseAssessmentResponse(' \r\n'), 'empty_output');
     expectFailure(() => parseAssessmentResponse('{"status":'), 'malformed_json');
@@ -180,7 +191,25 @@ describe('shared assessment normalization and validation', () => {
       allowedRuleIds: new Set(['rule-a', 'rule-b']),
       allowedEvidenceRefIds: new Set(['evidence-1']),
     };
-    const valid = {
+    const raw = {
+      results: [
+        {
+          targetId: 'target-1',
+          ruleId: 'rule-a',
+          result: 'violation',
+          message: 'Rule A is not satisfied.',
+          evidenceRefs: ['evidence-1'],
+        },
+        {
+          targetId: 'target-1',
+          ruleId: 'rule-b',
+          result: 'incomplete',
+          reason: 'Rule B evidence is absent.',
+          evidenceRefs: [],
+        },
+      ],
+    };
+    const normalized = {
       targetId: 'target-1',
       providerId: 'groq',
       modelId: 'openai/gpt-oss-20b',
@@ -205,47 +234,82 @@ describe('shared assessment normalization and validation', () => {
         },
       ],
     };
-    expect(validateMultiRuleAssessment(valid, multiContext)).toEqual(valid);
-    expect(validateAssessment(valid, multiContext)).toEqual(valid);
+    expect(validateMultiRuleAssessment(raw, multiContext)).toEqual(normalized);
+    expect(validateAssessment(raw, multiContext)).toEqual(normalized);
 
     expectFailure(
-      () => validateMultiRuleAssessment({
-        ...valid,
-        results: [valid.results[0]],
-      }, multiContext),
+      () => validateMultiRuleAssessment({ results: [raw.results[0]] }, multiContext),
       'semantic_invalid',
     );
     expectFailure(
       () => validateMultiRuleAssessment({
-        ...valid,
-        results: [...valid.results, valid.results[0]],
+        results: [...raw.results, raw.results[0]],
       }, multiContext),
       'semantic_invalid',
     );
-    expectFailure(
-      () => validateMultiRuleAssessment({ ...valid, extra: true }, multiContext),
-      'schema_invalid',
-    );
+    expectFailure(() => validateMultiRuleAssessment({
+      ...raw,
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-20b',
+    }, multiContext), 'schema_invalid');
     expectFailure(
       () => validateMultiRuleAssessment({
-        ...valid,
-        results: [{ ...valid.results[0], unexpected: true }, valid.results[1]],
+        ...raw,
+        extra: true,
       }, multiContext),
       'schema_invalid',
     );
     expectFailure(
       () => validateMultiRuleAssessment({
-        ...valid,
-        results: [{ ...valid.results[0], confidence: 1.2 }, valid.results[1]],
+        ...raw,
+        results: [{ ...raw.results[0], unexpected: true }, raw.results[1]],
+      }, multiContext),
+      'schema_invalid',
+    );
+    expectFailure(
+      () => validateMultiRuleAssessment({
+        ...raw,
+        results: [{ ...raw.results[0], result: 'no_issue_detected' }, raw.results[1]],
       }, multiContext),
       'schema_invalid',
     );
     expectFailure(
       () => parseAssessmentResponse(JSON.stringify({
-        ...valid,
-        results: [{ ...valid.results[0], explanation: 'x'.repeat(MAX_ASSESSMENT_RESPONSE_BYTES) }],
+        results: [{
+          ...raw.results[0],
+          message: 'x'.repeat(MAX_ASSESSMENT_RESPONSE_BYTES),
+        }],
       })),
       'output_too_large',
     );
+  });
+
+  it('downgrades unsupported pass or violation labels to insufficient context', () => {
+    const normalized = validateMultiRuleAssessment({
+      results: [
+        {
+          targetId: 'target-1',
+          ruleId: 'rule-a',
+          result: 'pass',
+          message: 'The label appears clear.',
+        },
+      ],
+    }, {
+      ...context,
+      schemaVersion: 'schema-v2',
+      allowedRuleIds: new Set(['rule-a']),
+    });
+
+    expect(normalized).toMatchObject({
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-20b',
+      results: [{
+        status: 'insufficient_context',
+        explanation: expect.stringContaining('Insufficient context:'),
+        evidenceRefs: [],
+        providerId: 'groq',
+        modelId: 'openai/gpt-oss-20b',
+      }],
+    });
   });
 });

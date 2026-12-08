@@ -212,6 +212,8 @@ describe('contextual assessment scheduler integration', () => {
       };
     };
     expect(requestBody.targetId).toBe(prepared?.job.componentId);
+    expect(requestBody).not.toHaveProperty('providerId');
+    expect(requestBody).not.toHaveProperty('modelId');
     expect(requestBody.rules?.[0]?.ruleId).toBe('BUTTON-PURPOSE-CLARITY');
     expect(requestBody.rules?.[0]?.guidance).toContain(
       'Do not infer handler behavior',
@@ -221,7 +223,23 @@ describe('contextual assessment scheduler integration', () => {
     );
     expect(prepared?.request.messages[1]?.content).not.toContain(html);
     expect(prepared?.request.messages[0]?.content).toContain(
-      'start explanation with exactly "Violation:"',
+      'result value: violation, pass, or incomplete',
+    );
+    expect(prepared?.request.responseSchema.schema).toMatchObject({
+      required: ['results'],
+      properties: {
+        results: {
+          items: {
+            required: ['targetId', 'ruleId', 'result'],
+          },
+        },
+      },
+    });
+    expect(prepared?.request.responseSchema.schema).not.toHaveProperty(
+      'properties.providerId',
+    );
+    expect(prepared?.request.responseSchema.schema).not.toHaveProperty(
+      'properties.modelId',
     );
     expect(prepared?.request.messages[0]?.content).toContain(
       'Do not suggest IBM, another analyzer, a generic website, or an external source',

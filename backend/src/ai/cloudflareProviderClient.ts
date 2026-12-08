@@ -13,6 +13,8 @@ import {
   type ProviderRequest,
   type ProviderTokenUsage,
 } from './contracts.js';
+import { extractJsonObjectText } from './assessmentValidation.js';
+import { formatEmptyCompletionMessage } from './providerErrorUtils.js';
 
 const CLOUDFLARE_SUPPORTED_MODEL_IDS = [
   '@cf/zai-org/glm-4.7-flash',
@@ -192,15 +194,20 @@ function parseCompletion(
     );
   }
   const text = choice.message.content ?? '';
+  const finishReason = choice.finish_reason;
   if (text.trim().length === 0) {
     throw requestError(
       'malformed_response',
-      'Cloudflare returned an empty completion.',
+      formatEmptyCompletionMessage(
+        'Cloudflare',
+        'cloudflare-workers-ai',
+        modelId,
+        finishReason,
+      ),
       { providerRequestId: responseRequestId },
     );
   }
 
-  const finishReason = choice.finish_reason;
   const resultId = safeProviderRequestId(value.result.id, apiToken);
   const providerRequestId =
     safeProviderRequestId(value.id, apiToken) ??
@@ -214,8 +221,9 @@ function parseCompletion(
     usage: parseUsage(value),
   };
   if (finishReason === 'stop') {
+    const jsonText = extractJsonObjectText(text);
     try {
-      JSON.parse(text);
+      JSON.parse(jsonText);
     } catch {
       throw requestError(
         'malformed_response',
@@ -223,7 +231,7 @@ function parseCompletion(
         { providerRequestId },
       );
     }
-    return { ...common, status: 'complete', text };
+    return { ...common, status: 'complete', text: jsonText };
   }
 
   const reason =

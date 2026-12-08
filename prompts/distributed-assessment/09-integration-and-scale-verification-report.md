@@ -13,6 +13,13 @@ an abandoned target after three distinct model attempts.
 
 No live provider, paid fallback, or real provider credential was used.
 
+### Current model registry follow-up
+
+The original Phase 9 verification below was recorded with 23 candidate
+models. Following live-probe failures, the active registry now contains the
+16 retained models listed in `docs/AI_PROVIDER_SETUP.md`; DreamPrompting has
+no eligible routes. The existing 4,096-token model limits are unchanged.
+
 ## Scope and implementation status
 
 - The Phase 8 lifecycle is implemented: distributed upload acceptance,
@@ -44,16 +51,17 @@ No live provider, paid fallback, or real provider credential was used.
   and aborts work when lease renewal fails; SEA-LION requests use a shared
   Redis sliding-window limiter across the distributed workers.
 - `backend/src/ai/config.ts` and `backend/src/ai/providerRegistry.ts` —
-  register the 23 operator-attested candidates, filter worker capabilities
+  register the 16 remaining operator-attested candidates, filter worker capabilities
   by configured provider credentials, and keep static eligibility distinct
   from runtime readiness.
-- `backend/src/ai/nvidiaNimProviderClient.ts` — accepts the verified NVIDIA
-  Super-VL private alias only with matching public `modelId` metadata.
+- `backend/src/ai/nvidiaNimProviderClient.ts` — enforces exact model identity
+  for the two remaining NIM routes; the failed Super-VL route and alias
+  handling have been removed.
 - `backend/__tests__/ai/providerRegistry.test.ts`,
   `backend/__tests__/ai/config.test.ts`,
   `backend/__tests__/ai/nvidiaNimProviderClient.test.ts`, and
   `backend/__tests__/runtime/sharedAiRedisQuota.test.ts` — verify model
-  readiness, guarded alias routing, credential filtering, and the shared
+  readiness, exact model routing, credential filtering, and the shared
   request limiter without calling a provider.
 - `backend/src/services/distributedProjectAnalysis.ts` and
   `backend/src/index.ts` — recover expired attempts using an unused eligible
@@ -79,10 +87,10 @@ process RSS delta, and CPU is process user/system time.
 
 | Targets extracted | Eligible targets / rule assessments | AI jobs queued / completed | IBM artifacts / results | Withheld rule assessments | Valid `insufficient_context` rule results | Technical failures / `cannot_be_assessed` targets | Throughput (targets/s) | AI queue latency mean / p50 / p95 / max (ms) | IBM queue latency mean / p95 (ms) | RSS delta (bytes) | CPU user / system (ms) |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 20 | 20 / 40 | 20 / 20 | 3 / 3 | 100 | 4 | 0 / 0 | 9.83 | 59.53 / 51.73 / 88.81 / 94.44 | 9.07 / 11.60 | 34,209,792 | 797 / 156 |
-| 60 | 60 / 120 | 60 / 60 | 3 / 3 | 300 | 12 | 0 / 0 | 67.07 | 67.51 / 73.45 / 101.10 / 103.46 | 1.74 / 1.92 | 28,827,648 | 719 / 78 |
-| 100 | 100 / 200 | 100 / 100 | 3 / 3 | 500 | 20 | 0 / 0 | 83.71 | 86.33 / 84.95 / 134.56 / 138.55 | 2.33 / 2.48 | 36,421,632 | 1,000 / 172 |
-| 150 | 150 / 300 | 150 / 150 | 3 / 3 | 750 | 30 | 0 / 0 | 104.88 | 115.64 / 115.60 / 179.45 / 186.28 | 4.65 / 4.93 | 62,865,408 | 1,141 / 219 |
+| 20 | 20 / 40 | 20 / 20 | 3 / 3 | 100 | 4 | 0 / 0 | 9.62 | 29.81 / 28.43 / 46.09 / 48.87 | 9.53 / 12.95 | 35,995,648 | 781 / 250 |
+| 60 | 60 / 120 | 60 / 60 | 3 / 3 | 300 | 12 | 0 / 0 | 37.56 | 211.09 / 209.55 / 313.72 / 319.44 | 4.21 / 4.49 | 49,295,360 | 1,032 / 187 |
+| 100 | 100 / 200 | 100 / 100 | 3 / 3 | 500 | 20 | 0 / 0 | 70.86 | 86.66 / 85.20 / 144.53 / 151.66 | 2.49 / 2.62 | 19,988,480 | 1,062 / 218 |
+| 150 | 150 / 300 | 150 / 150 | 3 / 3 | 750 | 30 | 0 / 0 | 89.53 | 115.05 / 109.74 / 201.23 / 211.67 | 3.70 / 4.01 | 73,953,280 | 1,344 / 375 |
 
 Every fixture used all three IBM and five AI worker identities. Each target
 had two eligible rules (`BUTTON-PURPOSE-CLARITY`,
@@ -181,13 +189,15 @@ The Compose topology configures `IBM_WORKER_CONCURRENCY=1` and
 The supplied `RAC_AI_ENABLED`, `RAC_AI_MODEL`, and `RAC_AI_*` settings do not
 enable distributed contextual assessment. That path uses
 `RAC_CONTEXTUAL_AI_ENABLED`, `AI_WORKER_CONCURRENCY`, provider credentials,
-and the registry. The registry now contains 23 operator-attested candidates;
-only credential-ready candidates are scheduled, and no work is sent while
-contextual AI opt-in is false. The eight credential mappings are `GROQ_API_KEY`,
-`CLOUDFLARE_ACCOUNT_ID` plus `CLOUDFLARE_API_TOKEN`, `OPENROUTER_API_KEY`,
-`DREAMPROMPTING_API_KEY`, `SEA_LION_API_KEY`, `NVIDIA_API_KEY`,
-`COHERE_API_KEY`, and `BLOCKRUN_API_KEY`. Tests use mock values only; no live
-provider or paid fallback was called.
+and the registry. The registry contained 23 operator-attested candidates
+during the original Phase 9 verification; it now contains 16 after removing
+models that failed live probes. Only credential-ready candidates are
+scheduled, and no work is sent while contextual AI opt-in is false. The
+current eligible routes use `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` plus
+`CLOUDFLARE_API_TOKEN`, `OPENROUTER_API_KEY`, `SEA_LION_API_KEY`,
+`NVIDIA_API_KEY`, `COHERE_API_KEY`, and `BLOCKRUN_API_KEY`. DreamPrompting
+remains registered but has no eligible route. Tests use mock values only; no
+live provider or paid fallback was called.
 
 ## Ledger migrations
 
@@ -204,13 +214,13 @@ otherwise.
 
 | Command | Result |
 |---|---|
-| `npm test -- __tests__/ai/config.test.ts __tests__/ai/providerRegistry.test.ts __tests__/ai/nvidiaNimProviderClient.test.ts __tests__/runtime/sharedAiRedisQuota.test.ts` (`backend/`) | Pass: 4 files, 39 tests; confirms 23 models, credential readiness, NIM alias validation, and shared SEA-LION limiter behavior using mocks. |
+| `npm test -- __tests__/ai/config.test.ts __tests__/ai/providerRegistry.test.ts __tests__/ai/nvidiaNimProviderClient.test.ts __tests__/runtime/sharedAiRedisQuota.test.ts` (`backend/`) | Historical pre-pruning run: 4 files, 39 tests; at that time it confirmed 23 models, credential readiness, NIM alias validation, and shared SEA-LION limiter behavior using mocks. |
 | `npm test -- __tests__/services/distributedScale.test.ts` (`backend/`) | Pass: 1 file, 4 fixtures; exact isolated metrics are shown above. |
-| `npx tsx -e "import { getEligibleModels, getConfiguredEligibleModels } from './src/ai/config.ts'; console.log(JSON.stringify({ eligible: getEligibleModels().map(({ providerId, modelId }) => ({ providerId, modelId })), configured: getConfiguredEligibleModels().length }, null, 2));"` (`backend/`; contextual opt-in true and required credentials for all eight providers set to mock strings) | Pass: prints all 23 exact `{providerId, modelId}` pairs; configured count 23. No provider request is made. |
+| `npx tsx -e "import { getEligibleModels, getConfiguredEligibleModels } from './src/ai/config.ts'; console.log(JSON.stringify({ eligible: getEligibleModels().map(({ providerId, modelId }) => ({ providerId, modelId })), configured: getConfiguredEligibleModels().length }, null, 2));"` (`backend/`; contextual opt-in true and required credentials for all eight providers set to mock strings) | Historical pre-pruning run: prints all 23 exact `{providerId, modelId}` pairs; configured count 23. No provider request is made. |
 | `npm test -- __tests__/routes/analyze.test.ts __tests__/routes/analyzeSource.test.ts __tests__/routes/analyzeProject.test.ts` (`backend/`) | Pass: 3 files, 14 tests. |
 | `npm test -- __tests__/services/reactSourceAdapter.test.ts __tests__/routes/analyzeProject.test.ts __tests__/runtime/internalRuntime.test.ts` (`backend/`) | Pass: 3 files, 9 tests. |
 | `npm test -- __tests__/runtime/aiLeaseRecovery.test.ts` (`backend/`) | Pass: 1 file, 1 integration test; covers lease renewal/expiry, recovery, stale-result rejection, three distinct attempts, and ledger restart persistence. |
-| `npm test` (`backend/`; contextual opt-in false and provider credentials blank in the test shell) | Pass: 47 files, 416 tests in 28.68s. No provider credentials or live provider calls were used. |
+| `npm test` (`backend/`; contextual opt-in false and provider credentials blank in the test shell) | Original pre-pruning run: 47 files, 416 tests in 28.68s. No provider credentials or live provider calls were used. |
 | `npm run build` (`backend/`) | Pass: TypeScript build. |
 | `npm test` (`frontend/`) | Pass: 30 tests. |
 | `npm run lint` (`frontend/`) | Pass. |
@@ -249,7 +259,50 @@ back to a binary that cannot read v5.
 
 **Acceptance decision:** The previously reported test and worker-lease
 blockers are resolved and the backend verification gates pass. Static
-eligibility now covers the 23 operator-attested candidates; runtime inference
+eligibility now covers 16 operator-attested candidates; runtime inference
 still requires contextual opt-in and provider credentials. Production
-capacity and live-provider reliability remain unverified; contextual opt-in
-was disabled and no live provider request was made for this verification.
+capacity and live-provider reliability remain unverified; no live provider
+request was made for this verification.
+
+## Post-pruning verification
+
+| Command/check | Result |
+|---|---|
+| `npm test` (`backend/`) | Pass: 47 files, 428 tests in 40.42s. Provider clients use mocks; no live provider calls. |
+| `npm run build` (`backend/`) | Pass: TypeScript build. |
+| `npx tsx -e "import { getEligibleModels } from './src/ai/config.ts'; console.log(JSON.stringify(getEligibleModels().map(({ providerId, modelId }) => ({ providerId, modelId })), null, 2));"` (`backend/`) | Pass: prints exactly 16 eligible `{providerId, modelId}` pairs. |
+| `docker compose -p rac-accessibility up --build -d --scale ibm-worker=3 --scale ai-worker=5` (repository root) | Pass: backend, Redis, 3 IBM workers, and 5 AI workers started healthy/running. There were no queued or active BullMQ jobs before restart. |
+| `GET http://localhost:3001/api/ai/readiness` | HTTP 200: 8 providers, 16 models, all 16 marked `eligible`; `providerConnectivityChecked=false`. The running stack reports contextual AI opt-in enabled. No scan or provider request was made. |
+| `git diff --check` (repository root) | Pass; only Git LF-to-CRLF working-copy notices. |
+
+## AI-worker adapter, compact schema, and result-submission follow-up
+
+The follow-up fixes provider rejection diagnostics to include sanitized HTTP
+status and upstream error details; uses Groq-compatible JSON modes and reasoning
+controls; accepts Cohere text content blocks with a 120-second minimum adapter
+timeout; and normalizes `<think>` blocks and Markdown-fenced JSON before
+validation. The LLM schema now requires only `results` at the root and
+`targetId`, `ruleId`, and `result` per item; short message/reason and evidence
+references are optional. The parser maps `violation`/`pass`/`incomplete` to
+existing downstream statuses and injects provider/model identity from the
+assigned route. A pass or violation without both a rationale and evidence
+references is conservatively normalized to `insufficient_context`.
+
+Reasoning is disabled for Cohere Command A, BlockRun Nemotron, OpenRouter
+Nemotron, and SEA-LION Qwen requests where supported; NIM and Cloudflare keep
+their existing disabled-thinking flags, while Groq keeps its model-specific
+reasoning controls. The scheduler output ceiling is 4,096 tokens, still bounded
+by each model's configured application cap. Empty-completion errors include
+the provider, model, and finish reason. Workers wait through a held shared
+model-quota lease instead of failing the job. Duplicate, already-completed,
+and stale-assignment result submissions return explicit conflict codes that
+the worker acknowledges as no-ops; unrecognized HTTP 409 responses remain
+errors.
+
+| Command/check | Result |
+|---|---|
+| `npm test` (`backend/`) | Pass: 47 files, 428 tests in 40.42s. Includes compact-schema normalization and identity injection, Cohere block content, reasoning/fenced JSON normalization, quota lease contention, and stale/duplicate-result handling. |
+| `npm run build` (`backend/`) | Pass: TypeScript build. |
+| `docker compose -p rac-accessibility up --build -d --scale ibm-worker=3 --scale ai-worker=5` (repository root) | Pass: rebuilt; 3 IBM and 5 AI workers running, backend and Redis healthy. Before restart, waiting, active, delayed, paused, prioritized, and waiting-children counts were zero for both worker queues. |
+| `GET http://localhost:3001/api/ai/readiness` | HTTP 200: 16 eligible models; `contextualAiOptIn=enabled`, `liveTestOptIn=disabled`, and `providerConnectivityChecked=false`. Readiness does not verify provider connectivity, and no provider request or scan was made. |
+| `git diff --check` (repository root) | Pass; only Git LF-to-CRLF working-copy notices. |

@@ -407,19 +407,38 @@ export function createInternalRuntimeRouter(
         return;
       }
       if (ledger.hasWorkerEvent(jobId, 'ai_result_accepted', fencingToken)) {
-        res.status(409).json({ error: 'Duplicate or late AI target result.' });
+        res.status(409).json({
+          code: 'AI_TARGET_RESULT_ALREADY_RECORDED',
+          error: 'Duplicate or late AI target result.',
+        });
         return;
       }
       const payload = ledger.getAiTargetJobPayload(jobId);
-      if (!payload ||
-          payload.activeAttemptId !== attemptId ||
+      if (!payload) {
+        res.status(404).json({
+          code: 'AI_TARGET_JOB_NOT_FOUND',
+          error: 'The AI target job no longer exists.',
+        });
+        return;
+      }
+      if (payload.status !== 'in_progress') {
+        res.status(409).json({
+          code: 'AI_TARGET_RESULT_ALREADY_COMPLETED',
+          error: 'The AI target job is already terminal.',
+        });
+        return;
+      }
+      if (payload.activeAttemptId !== attemptId ||
           payload.fencingToken !== fencingToken ||
           payload.workerInstanceId !== workerInstanceId ||
           payload.leaseExpiresAt === null ||
           payload.leaseExpiresAt <= Date.now() ||
           payload.providerId !== providerId ||
           payload.modelId !== modelId) {
-        res.status(409).json({ error: 'AI target result is stale or invalid.' });
+        res.status(409).json({
+          code: 'AI_TARGET_RESULT_STALE_ASSIGNMENT',
+          error: 'The AI target assignment was superseded or expired.',
+        });
         return;
       }
       try {
@@ -502,6 +521,30 @@ export function createInternalRuntimeRouter(
         }
         res.status(200).json({ accepted: true, duplicate: false });
       } catch (resultError) {
+        const latestPayload = ledger.getAiTargetJobPayload(jobId);
+        if (latestPayload && latestPayload.status !== 'in_progress') {
+          res.status(409).json({
+            code: 'AI_TARGET_RESULT_ALREADY_COMPLETED',
+            error: 'The AI target job completed while this result was being submitted.',
+          });
+          return;
+        }
+        if (
+          latestPayload &&
+          (latestPayload.activeAttemptId !== attemptId ||
+            latestPayload.fencingToken !== fencingToken ||
+            latestPayload.workerInstanceId !== workerInstanceId ||
+            latestPayload.leaseExpiresAt === null ||
+            latestPayload.leaseExpiresAt <= Date.now() ||
+            latestPayload.providerId !== providerId ||
+            latestPayload.modelId !== modelId)
+        ) {
+          res.status(409).json({
+            code: 'AI_TARGET_RESULT_STALE_ASSIGNMENT',
+            error: 'The AI target assignment was superseded or expired.',
+          });
+          return;
+        }
         res.status(409).json({
           error: resultError instanceof Error
             ? resultError.message

@@ -24,11 +24,12 @@ advice and coverage gaps. The application does not modify uploaded projects.
 Contextual model assessments use bounded evidence and are kept separate from
 IBM findings. They are disabled by default; set
 `RAC_CONTEXTUAL_AI_ENABLED=true` in the backend environment to opt in. Provider
-credentials are also required; the registry contains 23 operator-attested
-candidate models across eight providers, but only credential-ready models are
-scheduled. A disabled, failed, or missing model result is not a negative
-assessment. IBM Equal Access remains the rules-based checker for supported
-HTML input.
+credentials are also required; the registry contains 16 operator-attested
+candidate models across seven model-bearing providers. DreamPrompting remains
+registered but currently has no eligible model routes. Only credential-ready
+models are scheduled. A disabled, failed, or missing model result is not a
+negative assessment. IBM Equal Access remains the rules-based checker for
+supported HTML input.
 
 See [current provider setup](docs/AI_PROVIDER_SETUP.md) for eligible models,
 credentials, application limits, and runtime safeguards. The linked six-model
@@ -37,14 +38,14 @@ migration and are retained as historical design records.
 
 ## Project analysis lifecycle
 
-Local project analysis remains synchronous. When the backend runs with
-`ASSESSMENT_MODE=distributed`, `POST /api/analyze-project` accepts the upload
-with `202 Accepted` and returns an `analysisId`, `statusUrl`, and `reportUrl`.
-Poll the status URL for persisted IBM and contextual-target progress; fetch the
-report URL after the analysis reaches a terminal state. The final report keeps
-IBM findings separate from contextual model advice and identifies targets that
-were not assessed. `DISTRIBUTED_TARGET_CEILING` optionally caps contextual
-targets per analysis (default `100`, maximum `150`).
+Project analysis runs in Docker distributed mode (`ASSESSMENT_MODE=distributed`).
+`POST /api/analyze-project` accepts the upload with `202 Accepted` and returns
+an `analysisId`, `statusUrl`, and `reportUrl`. Poll the status URL for
+persisted IBM and contextual-target progress; fetch the report URL after the
+analysis reaches a terminal state. The final report keeps IBM findings separate
+from contextual model advice and identifies targets that were not assessed.
+`DISTRIBUTED_TARGET_CEILING` optionally caps contextual targets per analysis
+(default `100`, maximum `150`).
 
 ### Run the distributed Docker stack
 

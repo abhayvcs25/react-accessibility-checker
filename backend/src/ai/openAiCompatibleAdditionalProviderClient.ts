@@ -13,29 +13,21 @@ import {
   type ProviderRequest,
   type ProviderTokenUsage,
 } from './contracts.js';
+import { extractJsonObjectText } from './assessmentValidation.js';
+import {
+  formatEmptyCompletionMessage,
+  getSanitizedUpstreamErrorMessage,
+} from './providerErrorUtils.js';
 
 type AdditionalOpenAiProviderId = 'openrouter' | 'sea-lion' | 'dream-prompting';
 
 const OPENROUTER_PROVIDER_SLUGS = {
   'nvidia/nemotron-3.5-lightning:free': 'nvidia',
-  'nvidia/nemotron-3.5-super-vl:free': 'nvidia',
-  'baidu/ernie-5.5-flash-preview:free': 'baidu',
 } as const satisfies Record<string, string>;
 
-const DREAM_PROMPTING_ROUTES = {
-  'groq/qwen/qwen3.6-27b': {
-    provider: 'groq',
-    model: 'qwen/qwen3.6-27b',
-  },
-  'google/gemini-3.1-flash-lite': {
-    provider: 'google',
-    model: 'gemini-3.1-flash-lite',
-  },
-  'mistral/mistral-small-latest': {
-    provider: 'mistral',
-    model: 'mistral-small-latest',
-  },
-} as const satisfies Record<string, { provider: string; model: string }>;
+const DREAM_PROMPTING_ROUTES: Partial<
+  Record<CandidateModelId, { provider: string; model: string }>
+> = {};
 
 const PROVIDER_MODEL_IDS = {
   openrouter: Object.keys(OPENROUTER_PROVIDER_SLUGS),
@@ -156,32 +148,35 @@ function classifyHttpError(
   providerCode: string | null,
   providerRequestId: string | null,
   retryAfterMs: number | null,
+  upstreamMessage: string | null,
 ): ProviderRequestError {
   const options = { statusCode, providerCode, providerRequestId };
+  const withStatus = (summary: string) =>
+    `${summary} (HTTP ${statusCode})${upstreamMessage ? `: ${upstreamMessage}` : ''}`;
   if (statusCode === 429) {
-    return requestError(providerId, 'rate_limited', 'Provider rate limit was reached.', {
+    return requestError(providerId, 'rate_limited', withStatus('Provider rate limit was reached.'), {
       ...options,
       retryable: true,
       retryAfterMs,
     });
   }
   if (statusCode === 401 || statusCode === 403) {
-    return requestError(providerId, 'authentication', 'Provider rejected the credentials.', options);
+    return requestError(providerId, 'authentication', withStatus('Provider rejected the credentials.'), options);
   }
   if (statusCode === 402) {
-    return requestError(providerId, 'billing_required', 'Provider requires an eligible account.', options);
+    return requestError(providerId, 'billing_required', withStatus('Provider requires an eligible account.'), options);
   }
   if ([400, 404, 413, 422].includes(statusCode)) {
-    return requestError(providerId, 'invalid_request', 'Provider rejected the request.', options);
+    return requestError(providerId, 'invalid_request', withStatus('Provider rejected the request.'), options);
   }
   if (statusCode >= 500) {
-    return requestError(providerId, 'unavailable', 'Provider is temporarily unavailable.', {
+    return requestError(providerId, 'unavailable', withStatus('Provider is temporarily unavailable.'), {
       ...options,
       retryable: true,
       retryAfterMs,
     });
   }
-  return requestError(providerId, 'unknown', 'Provider returned an unsuccessful response.', options);
+  return requestError(providerId, 'unknown', withStatus('Provider returned an unsuccessful response.'), options);
 }
 
 function getApiKey(
@@ -267,6 +262,12 @@ export function createAdditionalOpenAiCompatibleProviderAdapter(
       if (providerId === 'dream-prompting') {
         requestBody.allow_fallback = false;
       }
+      if (
+        (providerId === 'openrouter' && modelId.startsWith('nvidia/nemotron-')) ||
+        (providerId === 'sea-lion' && modelId.startsWith('aisingapore/Qwen-'))
+      ) {
+        requestBody.chat_template_kwargs = { enable_thinking: false };
+      }
 
       let serializedBody: string;
       try {
@@ -335,13 +336,14 @@ export function createAdditionalOpenAiCompatibleProviderAdapter(
             getErrorCode(body, apiKey),
             providerRequestId,
             getRetryAfterMs(response.headers.get('retry-after')),
+            getSanitizedUpstreamErrorMessage(body, apiKey),
           );
         }
         const dreamRoute = providerId === 'dream-prompting'
           ? DREAM_PROMPTING_ROUTES[modelId as keyof typeof DREAM_PROMPTING_ROUTES]
           : null;
         const resolvedDreamRouteMatches =
-          dreamRoute === null ||
+          dreamRoute == null ||
           (
             isRecord(body) &&
             (body.model === request.modelId || body.model === dreamRoute.model) &&
@@ -378,9 +380,17 @@ export function createAdditionalOpenAiCompatibleProviderAdapter(
         }
         const text = choice.message.content;
         if (!text.trim()) {
-          throw requestError(providerId, 'malformed_response', 'Provider returned an empty completion.', {
-            providerRequestId,
-          });
+          throw requestError(
+            providerId,
+            'malformed_response',
+            formatEmptyCompletionMessage(
+              providerId,
+              providerId,
+              request.modelId,
+              choice.finish_reason,
+            ),
+            { providerRequestId },
+          );
         }
         const common = {
           providerId,
@@ -390,14 +400,15 @@ export function createAdditionalOpenAiCompatibleProviderAdapter(
           usage: parseUsage(body.usage, providerId),
         };
         if (choice.finish_reason === 'stop') {
+          const jsonText = extractJsonObjectText(text);
           try {
-            JSON.parse(text);
+            JSON.parse(jsonText);
           } catch {
             throw requestError(providerId, 'malformed_response', 'Provider returned invalid JSON for a strict-schema request.', {
               providerRequestId,
             });
           }
-          return { ...common, status: 'complete', text } satisfies ProviderCompletion;
+          return { ...common, status: 'complete', text: jsonText } satisfies ProviderCompletion;
         }
         return {
           ...common,
