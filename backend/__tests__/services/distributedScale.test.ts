@@ -226,6 +226,7 @@ describe('distributed target scale fixtures', () => {
           DISTRIBUTED_TARGET_CEILING: '150',
         },
       );
+
       const app = express();
       app.use(express.json({ limit: '10mb' }));
       app.use(createInternalRuntimeRouter(runtime, ledger, internalToken, {
@@ -492,4 +493,154 @@ describe('distributed target scale fixtures', () => {
     },
     60_000,
   );
+
+  it('deduplicates AI dispatch when status polling races after IBM completion', async () => {
+    enableFakeModel();
+    const ledger = new BatchLedger({ filePath: ':memory:' });
+    const queuedIbm: IbmArtifactPayload[] = [];
+    const queuedAi: AiTargetPayload[] = [];
+    const runtime = createRuntime(queuedIbm, queuedAi, new Map());
+    let releaseEnqueue!: () => void;
+    let notifyEnqueueStarted!: () => void;
+    const enqueueStarted = new Promise<void>((resolve) => {
+      notifyEnqueueStarted = resolve;
+    });
+    const enqueueGate = new Promise<void>((resolve) => {
+      releaseEnqueue = resolve;
+    });
+    runtime.enqueueAiTarget = async (payload) => {
+      queuedAi.push(payload);
+      notifyEnqueueStarted();
+      await enqueueGate;
+      return { jobId: payload.attemptId };
+    };
+    const coordinator = new DistributedProjectAnalysis(ledger, runtime, {
+      RAC_CONTEXTUAL_AI_ENABLED: 'true',
+      GROQ_API_KEY: 'test-groq-secret-placeholder',
+      AI_WORKER_MODEL_IDS: fakeModelId,
+    });
+
+    try {
+      const { analysisId } = await coordinator.accept(makeProject(1), 'phase9-poll-race');
+      const jobs = [...queuedIbm];
+      let finalResult: Promise<void> | undefined;
+      for (const [index, job] of jobs.entries()) {
+        ledger.claimIbmArtifactJob(
+          job.ibmJobId,
+          `phase9-ibm-${index}`,
+          job.fencingToken,
+        );
+        ledger.recordIbmArtifactResult(
+          job.ibmJobId,
+          job.fencingToken,
+          'succeeded',
+          {},
+          [],
+        );
+        const result = coordinator.onIbmResult(analysisId, job.artifactId, {
+          status: 'succeeded',
+          summary: {},
+          issues: [],
+        });
+        if (index === jobs.length - 1) {
+          finalResult = result;
+          await enqueueStarted;
+          await Promise.all([
+            coordinator.getStatus(analysisId),
+            coordinator.getStatus(analysisId),
+            coordinator.getStatus(analysisId),
+          ]);
+        } else {
+          await result;
+        }
+      }
+
+      releaseEnqueue();
+      await finalResult;
+      expect(queuedAi).toHaveLength(1);
+      expect(ledger.getDistributedJobCounts(analysisId).ai.total).toBe(1);
+    } finally {
+      releaseEnqueue();
+      ledger.close();
+      restoreFakeModel();
+    }
+  });
+
+  it('fails over a BlockRun 429 to an eligible non-BlockRun provider immediately', async () => {
+    enableFakeModel();
+    const ledger = new BatchLedger({ filePath: ':memory:' });
+    const queuedIbm: IbmArtifactPayload[] = [];
+    const queuedAi: AiTargetPayload[] = [];
+    const runtime = createRuntime(queuedIbm, queuedAi, new Map());
+    const coordinator = new DistributedProjectAnalysis(ledger, runtime, {
+      RAC_CONTEXTUAL_AI_ENABLED: 'true',
+      GROQ_API_KEY: 'test-groq-secret-placeholder',
+      AI_WORKER_MODEL_IDS: fakeModelId,
+    });
+
+    try {
+      ledger.createAnalysis({
+        analysisId: 'analysis-blockrun-failover',
+        projectId: 'project-blockrun-failover',
+        mode: 'distributed',
+        targetCeiling: 1,
+      });
+      ledger.createTarget({
+        targetId: 'target-blockrun-failover',
+        analysisId: 'analysis-blockrun-failover',
+        projectId: 'target-blockrun-failover',
+        targetKind: 'button',
+      });
+      const aiJobId = ledger.createAiTargetJob({
+        aiJobId: 'blockrun-job',
+        analysisId: 'analysis-blockrun-failover',
+        targetId: 'target-blockrun-failover',
+        ruleIds: ['BUTTON-PURPOSE-CLARITY'],
+        providerId: 'blockrun',
+        modelId: 'nvidia/nemotron-3.5-bolt',
+        requestPayload: {
+          modelId: 'nvidia/nemotron-3.5-bolt',
+          messages: [
+            { role: 'system', content: 'Return one JSON object.' },
+            { role: 'user', content: '{"targetId":"target-blockrun-failover","rules":[],"context":{}}' },
+          ],
+          maxOutputTokens: 1_536,
+          timeoutMs: 45_000,
+          responseFormat: 'strict_json_schema',
+          responseSchema: { name: 'assessment', schema: {} },
+        },
+      });
+      expect(ledger.claimAiTargetJob(
+        aiJobId,
+        'blockrun-worker-1',
+        'blockrun-attempt-1',
+        'blockrun-fence-1',
+        'blockrun',
+        'nvidia/nemotron-3.5-bolt',
+      )).toBe(true);
+
+      const failedOver = await coordinator.failoverBlockRunRateLimit({
+        aiJobId,
+        attemptId: 'blockrun-attempt-1',
+        fencingToken: 'blockrun-fence-1',
+        providerId: 'blockrun',
+      });
+
+      expect(failedOver).toBe(true);
+      expect(queuedAi).toHaveLength(1);
+      expect(queuedAi[0]).toMatchObject({
+        aiJobId,
+        providerId: fakeProviderId,
+        modelId: fakeModelId,
+      });
+      expect(ledger.getAiTargetJobPayload(aiJobId)).toMatchObject({
+        status: 'in_progress',
+        attemptCount: 2,
+        attemptedModelIds: ['nvidia/nemotron-3.5-bolt', fakeModelId],
+      });
+    } finally {
+      ledger.close();
+      restoreFakeModel();
+    }
+  });
 });

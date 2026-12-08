@@ -28,6 +28,7 @@ function eligibleModelId(id: CandidateModelId) {
     eligibility: 'eligible',
     operatorEnabled: true,
     maxOutputTokens: 16_384,
+    applicationMaxOutputTokens: Math.max(candidate.applicationMaxOutputTokens, 4_096),
     outputLimitEvidence: 'provider_documented',
   };
   return requireEligibleModel(id).modelId;
@@ -102,7 +103,7 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
       environment: { OPENROUTER_API_KEY: 'test-openrouter-key' },
     });
 
-    const result = await adapter.complete(makeRequest(modelId));
+    const result = await adapter.complete(makeRequest(modelId, { maxOutputTokens: 4_096 }));
 
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toBe(AI_PROVIDERS.openrouter.endpoint);
@@ -112,9 +113,10 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
     );
     expect(JSON.parse(String(init?.body))).toMatchObject({
       model: modelId,
-      max_tokens: 2_048,
+      max_tokens: 4_096,
       stream: false,
       chat_template_kwargs: { enable_thinking: false },
+      reasoning: { exclude: true, effort: 'minimal' },
       provider: {
         order: ['nvidia'],
         allow_fallbacks: false,
@@ -189,6 +191,24 @@ describe('OpenAI-compatible OpenRouter and SEA-LION adapters', () => {
         providerId: 'sea-lion',
         kind: 'malformed_response',
       },
+    });
+  });
+
+  it('suppresses SEA-LION Gemma thinking and permits a 4096-token structured response', async () => {
+    const modelId: CandidateModelId = 'aisingapore/Gemma-SEA-LION-v4-27B-IT';
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(completion(modelId)),
+    );
+    const adapter = createAdditionalOpenAiCompatibleProviderAdapter('sea-lion', {
+      fetcher,
+      environment: { SEA_LION_API_KEY: 'test-sealion-key' },
+    });
+
+    await adapter.complete(makeRequest(modelId, { maxOutputTokens: 4_096 }));
+
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+      max_tokens: 4_096,
+      chat_template_kwargs: { enable_thinking: false },
     });
   });
 

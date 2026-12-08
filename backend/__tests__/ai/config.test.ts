@@ -262,7 +262,8 @@ describe('shared model catalog', () => {
         eligibility: 'eligible',
         operatorEnabled: true,
         contextTokens: 131_072,
-        maxOutputTokens: 2_048,
+        maxOutputTokens:
+          modelId === 'aisingapore/Gemma-SEA-LION-v4-27B-IT' ? 4_096 : 2_048,
         outputLimitEvidence: 'application_cap',
         accountLimits: { requestsPerMinute: 10 },
       });
@@ -429,12 +430,20 @@ describe('shared model catalog', () => {
       expect(MODEL_CANDIDATES[modelId].accountVerificationStatus).toBe(
         'verified',
       );
-      expect(MODEL_CANDIDATES[modelId].accountLimits).toEqual({
+      expect(MODEL_CANDIDATES[modelId].accountLimits).toMatchObject({
         requestsPerMinute: 30,
         requestsPerDay: 1_000,
         tokensPerMinute: 8_000,
         tokensPerDay: 200_000,
       });
+    }
+    expect(MODEL_CANDIDATES['qwen/qwen3.8-27b'].accountLimits.outputTokensPerMinute).toBe(1_000);
+    for (const candidate of Object.values(MODEL_CANDIDATES)) {
+      if (candidate.maxOutputTokens !== null) {
+        expect(candidate.applicationMaxOutputTokens).toBeLessThanOrEqual(
+          candidate.maxOutputTokens,
+        );
+      }
     }
     for (const modelId of expectedCloudflareModels) {
       expect(MODEL_CANDIDATES[modelId].accountEligibility).toBe(
@@ -443,7 +452,14 @@ describe('shared model catalog', () => {
     }
     for (const modelId of Object.keys(MODEL_CANDIDATES) as CandidateModelId[]) {
       const expectedLimit =
-        modelId === '@cf/ibm-granite/granite-4.0-h-micro' ? 4_096 : 2_048;
+        modelId === 'nvidia/nemotron-3-super-120b'
+          ? 16_384
+          : modelId === 'nvidia/nemotron-3.5-lightning:free' ||
+              modelId === 'aisingapore/Gemma-SEA-LION-v4-27B-IT'
+            ? 4_096
+          : modelId === '@cf/ibm-granite/granite-4.0-h-micro'
+            ? 4_096
+            : 2_048;
       expect(MODEL_CANDIDATES[modelId].applicationMaxOutputTokens).toBe(
         expectedLimit,
       );

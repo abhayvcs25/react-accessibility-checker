@@ -69,6 +69,10 @@ app.use(createInternalRuntimeRouter(
       distributedAnalysis.onIbmResult(analysisId, artifactId, result),
     onAiResult: (analysisId) =>
       distributedAnalysis.onAiResult(analysisId),
+    onAiModelRateLimit: (modelId, retryAfterMs) =>
+      distributedAnalysis.recordModelCooldown(modelId, retryAfterMs),
+    onAiTargetRateLimit: (input) =>
+      distributedAnalysis.failoverBlockRunRateLimit(input),
   },
 ));
 app.use((_req, res) => {

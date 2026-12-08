@@ -264,9 +264,12 @@ export function createAdditionalOpenAiCompatibleProviderAdapter(
       }
       if (
         (providerId === 'openrouter' && modelId.startsWith('nvidia/nemotron-')) ||
-        (providerId === 'sea-lion' && modelId.startsWith('aisingapore/Qwen-'))
+        (providerId === 'sea-lion' && modelId.startsWith('aisingapore/'))
       ) {
         requestBody.chat_template_kwargs = { enable_thinking: false };
+      }
+      if (providerId === 'openrouter') {
+        requestBody.reasoning = { exclude: true, effort: 'minimal' };
       }
 
       let serializedBody: string;
@@ -379,7 +382,7 @@ export function createAdditionalOpenAiCompatibleProviderAdapter(
           });
         }
         const text = choice.message.content;
-        if (!text.trim()) {
+        if (!text.trim() && choice.finish_reason !== 'length') {
           throw requestError(
             providerId,
             'malformed_response',

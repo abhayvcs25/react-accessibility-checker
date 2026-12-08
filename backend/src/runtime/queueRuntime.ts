@@ -5,7 +5,39 @@ import logger from '../logger.js';
 import { runBareIbmScan } from '../services/checker.js';
 import { createProviderRegistry } from '../ai/providerRegistry.js';
 import type { CandidateModelId } from '../ai/config.js';
-import type { ProviderRequest } from '../ai/contracts.js';
+import { ProviderRequestError, type ProviderRequest } from '../ai/contracts.js';
+
+const MAX_RATE_LIMIT_RETRIES = 3;
+const MAX_RATE_LIMIT_WAIT_MS = 30_000;
+
+async function waitForAbortableDelay(
+  delayMs: number,
+  signal?: AbortSignal,
+  cancelMessage = 'Operation was cancelled.',
+): Promise<void> {
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error
+      ? signal.reason
+      : new Error(cancelMessage);
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(
+        signal?.reason instanceof Error
+          ? signal.reason
+          : new Error(cancelMessage),
+      );
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+  });
+}
 
 export class SharedAiRedisQuota {
   private readonly connection: IORedis;
@@ -17,7 +49,7 @@ export class SharedAiRedisQuota {
     });
   }
 
-  async reserve(providerId: string, modelId: string, ttlMs = 120_000): Promise<boolean> {
+  async reserve(providerId: string, modelId: string, ttlMs = 180_000): Promise<boolean> {
     const key = `rac:ai:active:${providerId}:${modelId}`;
     const result = await this.connection.set(
       key,
@@ -49,23 +81,11 @@ export class SharedAiRedisQuota {
         : Math.max(50, Math.min(1_000, ttlMs > 0 ? ttlMs : 1_000));
       if (delayMs === 0) continue;
 
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          signal?.removeEventListener('abort', onAbort);
-          resolve();
-        }, delayMs);
-        const onAbort = () => {
-          clearTimeout(timer);
-          signal?.removeEventListener('abort', onAbort);
-          reject(
-            signal?.reason instanceof Error
-              ? signal.reason
-              : new Error('AI model quota reservation was cancelled.'),
-          );
-        };
-        signal?.addEventListener('abort', onAbort, { once: true });
-        if (signal?.aborted) onAbort();
-      });
+      await waitForAbortableDelay(
+        delayMs,
+        signal,
+        'AI model quota reservation was cancelled.',
+      );
     }
   }
 
@@ -110,23 +130,96 @@ export class SharedAiRedisQuota {
       }
       if (retryAfterMs === 0) return;
 
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          signal?.removeEventListener('abort', onAbort);
-          resolve();
-        }, retryAfterMs);
-        const onAbort = () => {
-          clearTimeout(timer);
-          signal?.removeEventListener('abort', onAbort);
-          reject(
-            signal?.reason instanceof Error
-              ? signal.reason
-              : new Error('AI provider request was cancelled.'),
-          );
-        };
-        signal?.addEventListener('abort', onAbort, { once: true });
-        if (signal?.aborted) onAbort();
-      });
+      await waitForAbortableDelay(
+        retryAfterMs,
+        signal,
+        'AI provider request was cancelled.',
+      );
+    }
+  }
+
+  async reserveOutputTokens(
+    modelId: string,
+    estimatedTokens: number,
+    windowMs = 60_000,
+    limitPerWindow = 1_000,
+  ): Promise<number> {
+    if (!Number.isFinite(limitPerWindow) || limitPerWindow <= 0) {
+      return 0;
+    }
+    const effectiveWindowMs = Math.max(1, Math.floor(windowMs));
+    const effectiveLimit = Math.max(1, Math.floor(limitPerWindow));
+    const tokens = Math.min(effectiveLimit, Math.max(1, Math.floor(estimatedTokens)));
+    const member = `${randomUUID()}:${tokens}`;
+
+    const waitMs = await this.connection.eval(
+      [
+        "local now = redis.call('TIME')",
+        'local nowMs = now[1] * 1000 + math.floor(now[2] / 1000)',
+        'local windowMs = tonumber(ARGV[3])',
+        'local limit = tonumber(ARGV[4])',
+        'local needed = tonumber(ARGV[2])',
+        "redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs - windowMs)",
+        "local entries = redis.call('ZRANGE', KEYS[1], 0, -1, 'WITHSCORES')",
+        'local used = 0',
+        'for i = 1, #entries, 2 do',
+        "  local tok = tonumber(string.match(entries[i], ':(%d+)$')) or 0",
+        '  used = used + tok',
+        'end',
+        'if used + needed > limit then',
+        '  local remaining = used',
+        '  for i = 1, #entries, 2 do',
+        "    local tok = tonumber(string.match(entries[i], ':(%d+)$')) or 0",
+        '    remaining = remaining - tok',
+        '    if remaining + needed <= limit then',
+        '      return math.max(1, tonumber(entries[i + 1]) + windowMs - nowMs)',
+        '    end',
+        '  end',
+        '  return windowMs',
+        'end',
+        "redis.call('ZADD', KEYS[1], nowMs, ARGV[1])",
+        "redis.call('PEXPIRE', KEYS[1], windowMs)",
+        'return 0',
+      ].join('\n'),
+      1,
+      `rac:ai:otpm:${modelId}`,
+      member,
+      tokens,
+      effectiveWindowMs,
+      effectiveLimit,
+    );
+    if (typeof waitMs !== 'number' || !Number.isSafeInteger(waitMs) || waitMs < 0) {
+      throw new Error('AI output-token budget limiter returned an invalid result.');
+    }
+    return waitMs;
+  }
+
+  async waitForOutputTokenBudget(
+    modelId: string,
+    estimatedTokens: number,
+    limitPerWindow: number,
+    windowMs = 60_000,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    while (true) {
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error
+          ? signal.reason
+          : new Error('AI output-token budget reservation was cancelled.');
+      }
+      const waitMs = await this.reserveOutputTokens(
+        modelId,
+        estimatedTokens,
+        windowMs,
+        limitPerWindow,
+      );
+      if (waitMs === 0) return;
+
+      await waitForAbortableDelay(
+        Math.min(waitMs, 5_000),
+        signal,
+        'AI output-token budget reservation was cancelled.',
+      );
     }
   }
 
@@ -508,12 +601,64 @@ export async function runAiTargetWorker(
         );
         quotaReserved = true;
 
-        await quota.waitForProviderRequest(work.providerId, providerAbort.signal);
-        if (heartbeatError) throw heartbeatError;
-        const completion = await adapter.complete({
-          ...work.request,
-          signal: providerAbort.signal,
-        });
+        let completion: Awaited<ReturnType<typeof adapter.complete>>;
+        const otpmLimit = modelStatus.model.accountLimits.outputTokensPerMinute ?? null;
+        for (let attempt = 0; ; attempt++) {
+          await quota.waitForProviderRequest(work.providerId, providerAbort.signal);
+          if (otpmLimit !== null && otpmLimit > 0) {
+            const estimatedOutputTokens = Math.min(
+              otpmLimit,
+              Math.max(1, work.request.maxOutputTokens ?? otpmLimit),
+            );
+            await quota.waitForOutputTokenBudget(
+              work.modelId,
+              estimatedOutputTokens,
+              otpmLimit,
+              60_000,
+              providerAbort.signal,
+            );
+          }
+          if (heartbeatError) throw heartbeatError;
+          try {
+            completion = await adapter.complete({
+              ...work.request,
+              signal: providerAbort.signal,
+            });
+            break;
+          } catch (error) {
+            if (
+              error instanceof ProviderRequestError &&
+              work.providerId !== 'blockrun' &&
+              error.metadata.retryable &&
+              error.metadata.retryAfterMs !== null &&
+              error.metadata.retryAfterMs > 0 &&
+              attempt < MAX_RATE_LIMIT_RETRIES
+            ) {
+              const retryWaitMs = Math.min(
+                error.metadata.retryAfterMs,
+                MAX_RATE_LIMIT_WAIT_MS,
+              );
+              logger.warn(
+                {
+                  workerInstanceId: options.workerInstanceId,
+                  aiJobId: payload.aiJobId,
+                  providerId: work.providerId,
+                  modelId: work.modelId,
+                  attempt: attempt + 1,
+                  retryWaitMs,
+                },
+                'AI provider rate-limited; waiting before retrying same model',
+              );
+              await waitForAbortableDelay(
+                retryWaitMs,
+                providerAbort.signal,
+                'AI target rate-limit retry was cancelled.',
+              );
+              continue;
+            }
+            throw error;
+          }
+        }
         if (heartbeatTimer) {
           clearInterval(heartbeatTimer);
           heartbeatTimer = undefined;
@@ -552,15 +697,28 @@ export async function runAiTargetWorker(
                   fencingToken: payload.fencingToken,
                   providerId: payload.providerId,
                   modelId: payload.modelId,
-                  error: error instanceof Error
-                    ? { name: error.name, message: error.message }
-                    : { name: 'Error', message: 'AI provider request failed.' },
+                  error: error instanceof ProviderRequestError
+                    ? {
+                        name: error.name,
+                        message: error.message,
+                        metadata: error.metadata,
+                      }
+                    : error instanceof Error
+                      ? { name: error.name, message: error.message }
+                      : { name: 'Error', message: 'AI provider request failed.' },
                 }),
               },
               'AI target failure submission failed',
             );
             if (alreadyRecorded) {
               return { accepted: true, alreadyCompleted: true };
+            }
+            if (
+              error instanceof ProviderRequestError &&
+              payload.providerId === 'blockrun' &&
+              error.metadata.kind === 'rate_limited'
+            ) {
+              return { accepted: true, failureReported: true };
             }
           } catch (submissionError) {
             logger.error(
@@ -600,7 +758,7 @@ export async function runAiTargetWorker(
         enableReadyCheck: true,
       }) as unknown as ConnectionOptions,
       concurrency: options.concurrency ?? 1,
-      lockDuration: 120_000,
+      lockDuration: 180_000,
       stalledInterval: 30_000,
       maxStalledCount: 1,
     },
@@ -716,7 +874,7 @@ export async function runIbmArtifactWorker(
         enableReadyCheck: true,
       }) as unknown as ConnectionOptions,
       concurrency: options.concurrency ?? 1,
-      lockDuration: 120_000,
+      lockDuration: 180_000,
       stalledInterval: 30_000,
       maxStalledCount: 1,
     },

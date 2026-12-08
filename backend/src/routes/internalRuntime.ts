@@ -21,6 +21,13 @@ export interface DistributedResultCallbacks {
     },
   ) => Promise<void>;
   onAiResult?: (analysisId: string) => Promise<void>;
+  onAiModelRateLimit?: (modelId: string, retryAfterMs: number) => void;
+  onAiTargetRateLimit?: (input: {
+    aiJobId: string;
+    attemptId: string;
+    fencingToken: string;
+    providerId: string;
+  }) => Promise<boolean>;
 }
 
 function routeParam(value: string | string[] | undefined): string | undefined {
@@ -202,6 +209,7 @@ export function createInternalRuntimeRouter(
         modelId,
         ruleIds,
         requestPayload,
+        evidenceRefIds,
       } = req.body ?? {};
       if (
         typeof aiJobId !== 'string' ||
@@ -210,7 +218,10 @@ export function createInternalRuntimeRouter(
         typeof providerId !== 'string' ||
         typeof modelId !== 'string' ||
         !Array.isArray(ruleIds) ||
-        !ruleIds.every((ruleId) => typeof ruleId === 'string')
+        !ruleIds.every((ruleId) => typeof ruleId === 'string') ||
+        (evidenceRefIds !== undefined &&
+          (!Array.isArray(evidenceRefIds) ||
+            !evidenceRefIds.every((reference) => typeof reference === 'string')))
       ) {
         res.status(400).json({ error: 'Invalid AI target enqueue request.' });
         return;
@@ -222,7 +233,7 @@ export function createInternalRuntimeRouter(
           mode: 'distributed',
           targetCeiling: 100,
         });
-        ledger.createAiTargetJob({
+        const canonicalAiJobId = ledger.createAiTargetJob({
           aiJobId,
           analysisId,
           targetId,
@@ -230,20 +241,30 @@ export function createInternalRuntimeRouter(
           providerId: providerId as never,
           modelId: modelId as never,
           requestPayload: requestPayload as JsonValue,
+          ...(evidenceRefIds !== undefined
+            ? { evidenceRefIds: evidenceRefIds as string[] }
+            : {}),
         });
         const attemptId = randomUUID();
         const fencingToken = randomUUID();
-        ledger.claimAiTargetJob(
-          aiJobId,
+        const claimed = ledger.claimAiTargetJob(
+          canonicalAiJobId,
           'central-dispatch',
           attemptId,
           fencingToken,
           providerId as never,
           modelId as never,
         );
+        if (!claimed) {
+          res.status(409).json({
+            code: 'AI_TARGET_ALREADY_CLAIMED',
+            error: 'The AI target job has already been claimed.',
+          });
+          return;
+        }
         await runtime.enqueueAiTarget?.({
           kind: 'ai',
-          aiJobId,
+          aiJobId: canonicalAiJobId,
           analysisId,
           targetId,
           attemptId,
@@ -251,7 +272,7 @@ export function createInternalRuntimeRouter(
           providerId,
           modelId,
         });
-        res.status(202).json({ aiJobId, attemptId, accepted: true });
+        res.status(202).json({ aiJobId: canonicalAiJobId, attemptId, accepted: true });
       } catch (error) {
         next(error);
       }
@@ -304,7 +325,7 @@ export function createInternalRuntimeRouter(
       }
       try {
         if (payload.status === 'queued') {
-          ledger.claimAiTargetJob(
+          const claimed = ledger.claimAiTargetJob(
             jobId,
             workerInstanceId,
             attemptId,
@@ -312,6 +333,10 @@ export function createInternalRuntimeRouter(
             payload.providerId,
             payload.modelId,
           );
+          if (!claimed) {
+            res.status(409).json({ error: 'AI target job was claimed by another worker.' });
+            return;
+          }
         } else {
           ledger.assignAiTargetWorker(
             jobId,
@@ -443,12 +468,40 @@ export function createInternalRuntimeRouter(
       }
       try {
         if (!completion) {
-          ledger.completeAiTargetJob(
-            jobId,
-            attemptId,
-            fencingToken,
-            'failed',
-          );
+          let failedOver = false;
+          if (
+            typeof error === 'object' &&
+            error !== null &&
+            'metadata' in error &&
+            typeof (error as Record<string, unknown>).metadata === 'object' &&
+            (error as Record<string, unknown>).metadata !== null
+          ) {
+            const metadata = (error as { metadata: Record<string, unknown> }).metadata;
+            if (
+              metadata.kind === 'rate_limited' &&
+              typeof metadata.retryAfterMs === 'number' &&
+              Number.isFinite(metadata.retryAfterMs) &&
+              metadata.retryAfterMs > 0
+            ) {
+              callbacks.onAiModelRateLimit?.(modelId, metadata.retryAfterMs);
+              if (providerId === 'blockrun' && callbacks.onAiTargetRateLimit) {
+                failedOver = await callbacks.onAiTargetRateLimit({
+                  aiJobId: jobId,
+                  attemptId,
+                  fencingToken,
+                  providerId,
+                });
+              }
+            }
+          }
+          if (!failedOver) {
+            ledger.completeAiTargetJob(
+              jobId,
+              attemptId,
+              fencingToken,
+              'failed',
+            );
+          }
         } else if (
           typeof completion !== 'object' ||
           completion.status !== 'complete' ||
@@ -576,7 +629,7 @@ export function createInternalRuntimeRouter(
         ledger.failoverAiTargetJob(jobId, providerId as never, modelId as never);
         const attemptId = randomUUID();
         const fencingToken = randomUUID();
-        ledger.claimAiTargetJob(
+        const claimed = ledger.claimAiTargetJob(
           jobId,
           'central-failover',
           attemptId,
@@ -584,6 +637,10 @@ export function createInternalRuntimeRouter(
           providerId as never,
           modelId as never,
         );
+        if (!claimed) {
+          res.status(409).json({ error: 'AI target job was claimed by another worker.' });
+          return;
+        }
         const payload = ledger.getAiTargetJobPayload(jobId);
         await runtime.enqueueAiTarget?.({
           kind: 'ai',

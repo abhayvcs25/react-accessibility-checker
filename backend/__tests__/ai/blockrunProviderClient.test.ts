@@ -292,8 +292,8 @@ describe('BlockRun provider adapter', () => {
     });
   });
 
-  it('includes finish reason and route identity when output is empty from length exhaustion', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+  it('returns recoverable incomplete status when finish_reason is length (empty or truncated JSON)', async () => {
+    const emptyFetcher = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse(completion(modelId, {
         choices: [{
           finish_reason: 'length',
@@ -301,16 +301,35 @@ describe('BlockRun provider adapter', () => {
         }],
       })),
     );
-    const adapter = createBlockRunProviderAdapter({
-      fetcher,
+    const emptyAdapter = createBlockRunProviderAdapter({
+      fetcher: emptyFetcher,
       environment: { BLOCKRUN_API_KEY: apiKey },
     });
 
-    await expect(adapter.complete(makeRequest())).rejects.toMatchObject({
-      name: 'ProviderRequestError',
-      message: expect.stringContaining(
-        'finish_reason=length; providerId=blockrun; modelId=nvidia/nemotron-3.5-bolt',
-      ),
+    await expect(emptyAdapter.complete(makeRequest())).resolves.toMatchObject({
+      status: 'incomplete',
+      reason: 'length',
+      finishReason: 'length',
+    });
+
+    const truncatedFetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(completion(modelId, {
+        choices: [{
+          finish_reason: 'length',
+          message: { content: '{"results":[{"targetId":"t1"' },
+        }],
+      })),
+    );
+    const truncatedAdapter = createBlockRunProviderAdapter({
+      fetcher: truncatedFetcher,
+      environment: { BLOCKRUN_API_KEY: apiKey },
+    });
+
+    await expect(truncatedAdapter.complete(makeRequest())).resolves.toMatchObject({
+      status: 'incomplete',
+      reason: 'length',
+      finishReason: 'length',
+      text: '{"results":[{"targetId":"t1"',
     });
   });
 });

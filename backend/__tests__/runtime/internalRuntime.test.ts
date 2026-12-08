@@ -417,4 +417,82 @@ describe('internal runtime transport', () => {
     expect(ledger.getTargetAssessmentStatus('ai-assignment-job'))
       .toBe('insufficient_context');
   });
+
+  it('records target rule evidence references at AI job creation so a real verdict with evidence is accepted', async () => {
+    ledger.createAnalysis({
+      analysisId: 'analysis-ai-evidence',
+      projectId: 'project-ai-evidence',
+      mode: 'distributed',
+      targetCeiling: 100,
+    });
+    ledger.createTarget({
+      targetId: 'target-ai-evidence',
+      analysisId: 'analysis-ai-evidence',
+      projectId: 'project-target-evidence',
+      targetKind: 'button',
+      filePath: 'src/App.tsx',
+      sourceExcerpt: '<button>Save</button>',
+    });
+    ledger.createAiTargetJob({
+      aiJobId: 'ai-job-evidence',
+      analysisId: 'analysis-ai-evidence',
+      targetId: 'target-ai-evidence',
+      ruleIds: ['BUTTON-PURPOSE-CLARITY'],
+      providerId: 'groq',
+      modelId: 'openai/gpt-oss-120b',
+      requestPayload: {},
+      evidenceRefIds: ['ev-target', 'ev-label'],
+    });
+    ledger.claimAiTargetJob(
+      'ai-job-evidence',
+      'ai-worker-1',
+      'attempt-evidence',
+      'fence-evidence',
+      'groq',
+      'openai/gpt-oss-120b',
+    );
+    const headers = {
+      authorization: `Bearer ${'t'.repeat(32)}`,
+      'content-type': 'application/json',
+    };
+    const completion = {
+      status: 'complete',
+      text: JSON.stringify({
+        results: [{
+          targetId: 'target-ai-evidence',
+          ruleId: 'BUTTON-PURPOSE-CLARITY',
+          result: 'violation',
+          message: 'Button label does not convey its purpose.',
+          evidenceRefs: ['ev-target', 'ev-label'],
+        }],
+      }),
+    };
+    const result = await fetch(
+      `${baseUrl}/api/internal/results/ai-target/ai-job-evidence`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          workerInstanceId: 'ai-worker-1',
+          attemptId: 'attempt-evidence',
+          fencingToken: 'fence-evidence',
+          providerId: 'groq',
+          modelId: 'openai/gpt-oss-120b',
+          completion,
+        }),
+      },
+    );
+
+    expect(result.status).toBe(200);
+    expect(ledger.getAiTargetJobPayload('ai-job-evidence')?.status).toBe('succeeded');
+    expect(ledger.getTargetAssessmentStatus('ai-job-evidence')).toBe('potential_issue');
+    expect(ledger.getDistributedAiOutcomeRecords('analysis-ai-evidence')[0]?.results)
+      .toMatchObject([
+        {
+          ruleId: 'BUTTON-PURPOSE-CLARITY',
+          status: 'potential_issue',
+          evidenceRefIds: ['ev-label', 'ev-target'],
+        },
+      ]);
+  });
 });

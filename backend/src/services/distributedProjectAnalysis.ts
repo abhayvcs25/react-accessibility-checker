@@ -160,20 +160,39 @@ function requestForModel(
   return {
     ...request,
     modelId: model.modelId,
-    maxOutputTokens: Math.min(
+    maxOutputTokens: Math.min(model.applicationMaxOutputTokens, Math.max(
+      model.modelId === 'nvidia/nemotron-3.5-lightning:free' ||
+          model.modelId === 'aisingapore/Gemma-SEA-LION-v4-27B-IT'
+        ? 4_096
+        : 1,
       request.maxOutputTokens,
-      model.applicationMaxOutputTokens,
-    ),
+    )),
     messages: updatedMessages,
   };
 }
 
 export class DistributedProjectAnalysis {
+  private readonly modelCooldowns = new Map<string, number>();
+
   constructor(
     private readonly ledger: BatchLedger,
     private readonly runtime: QueueRuntime,
     private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {}
+
+  recordModelCooldown(
+    modelId: string,
+    retryAfterMs: number,
+    now = Date.now(),
+  ): void {
+    if (!Number.isFinite(retryAfterMs) || retryAfterMs <= 0) return;
+    const boundedMs = Math.min(Math.ceil(retryAfterMs), 120_000);
+    const until = now + boundedMs;
+    const existing = this.modelCooldowns.get(modelId) ?? 0;
+    if (until > existing) {
+      this.modelCooldowns.set(modelId, until);
+    }
+  }
 
   async accept(
     parts: ParsedPart[],
@@ -352,6 +371,80 @@ export class DistributedProjectAnalysis {
     await this.finalizeIfAiIsTerminal(analysisId);
   }
 
+  async failoverBlockRunRateLimit(input: {
+    aiJobId: string;
+    attemptId: string;
+    fencingToken: string;
+    providerId: string;
+  }): Promise<boolean> {
+    if (input.providerId !== 'blockrun' || !this.runtime.enqueueAiTarget) return false;
+    const current = this.ledger.getAiTargetJobPayload(input.aiJobId);
+    if (
+      !current ||
+      current.status !== 'in_progress' ||
+      current.activeAttemptId !== input.attemptId ||
+      current.fencingToken !== input.fencingToken ||
+      !current.requestPayload ||
+      current.attemptCount >= 3
+    ) {
+      return false;
+    }
+
+    const workerModelIds = new Set(
+      parseWorkerModelCapabilities(this.environment.AI_WORKER_MODEL_IDS),
+    );
+    const now = Date.now();
+    const fallbackProviders = new Set([
+      'groq',
+      'nvidia-nim',
+      'cloudflare',
+      'cohere',
+      'sea-lion',
+    ]);
+    const nextModel = getConfiguredEligibleModels(this.environment).find((model) =>
+      fallbackProviders.has(model.providerId) &&
+      workerModelIds.has(model.modelId) &&
+      !current.attemptedModelIds.includes(model.modelId) &&
+      (this.modelCooldowns.get(model.modelId) ?? 0) <= now,
+    );
+    if (!nextModel) return false;
+
+    const requestPayload = requestForModel(current.requestPayload, nextModel);
+    const transitioned = this.ledger.tryFailoverRateLimitedAiTargetJob({
+      aiJobId: input.aiJobId,
+      expectedAttemptId: input.attemptId,
+      expectedFencingToken: input.fencingToken,
+      providerId: nextModel.providerId,
+      modelId: nextModel.modelId,
+      requestPayload,
+    });
+    if (!transitioned) return false;
+
+    const attemptId = randomUUID();
+    const fencingToken = randomUUID();
+    if (!this.ledger.claimAiTargetJob(
+      input.aiJobId,
+      'central-failover',
+      attemptId,
+      fencingToken,
+      nextModel.providerId,
+      nextModel.modelId,
+    )) {
+      return false;
+    }
+    await this.runtime.enqueueAiTarget({
+      kind: 'ai',
+      aiJobId: input.aiJobId,
+      analysisId: current.analysisId,
+      targetId: current.targetId,
+      attemptId,
+      fencingToken,
+      providerId: nextModel.providerId,
+      modelId: nextModel.modelId,
+    });
+    return true;
+  }
+
   async reapExpiredAiTargets(now = Date.now()): Promise<string[]> {
     const workerModelIds = new Set(
       parseWorkerModelCapabilities(this.environment.AI_WORKER_MODEL_IDS),
@@ -361,12 +454,24 @@ export class DistributedProjectAnalysis {
     );
     const terminalAnalysisIds = new Set<string>();
 
+    for (const [modelId, until] of this.modelCooldowns) {
+      if (until <= now) this.modelCooldowns.delete(modelId);
+    }
+
     for (const expired of this.ledger.getExpiredAiTargetJobs(now)) {
-      const nextModel = expired.attemptCount < 3
-        ? eligibleModels.find(
+      const unattemptedModels = expired.attemptCount < 3
+        ? eligibleModels.filter(
             (model) => !expired.attemptedModelIds.includes(model.modelId),
           )
-        : undefined;
+        : [];
+      const readyModels = unattemptedModels.filter(
+        (model) => (this.modelCooldowns.get(model.modelId) ?? 0) <= now,
+      );
+      if (unattemptedModels.length > 0 && readyModels.length === 0) {
+        // Defer re-enqueue while every remaining candidate model is cooling down after a 429.
+        continue;
+      }
+      const nextModel = readyModels[0];
       const nextAttempt = nextModel
         ? {
             attemptId: randomUUID(),
@@ -553,9 +658,9 @@ export class DistributedProjectAnalysis {
       }
       if (!prepared || !model) continue;
 
-      const aiJobId = randomUUID();
-      this.ledger.createAiTargetJob({
-        aiJobId,
+      const requestedAiJobId = randomUUID();
+      const aiJobId = this.ledger.createAiTargetJob({
+        aiJobId: requestedAiJobId,
         analysisId,
         targetId: persistentTargetId,
         ruleIds: prepared.ruleIds,
@@ -574,7 +679,7 @@ export class DistributedProjectAnalysis {
       }
       const attemptId = randomUUID();
       const fencingToken = randomUUID();
-      this.ledger.claimAiTargetJob(
+      const claimed = this.ledger.claimAiTargetJob(
         aiJobId,
         'central-dispatch',
         attemptId,
@@ -582,6 +687,10 @@ export class DistributedProjectAnalysis {
         model.providerId,
         model.modelId,
       );
+      if (!claimed) {
+        if (this.ledger.getAiTargetJobPayload(aiJobId)) queuedTargets++;
+        continue;
+      }
       if (!this.runtime.enqueueAiTarget) {
         throw new Error('The distributed AI target queue is unavailable.');
       }

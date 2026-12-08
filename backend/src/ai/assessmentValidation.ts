@@ -328,14 +328,12 @@ export function validateMultiRuleAssessment(
     ) {
       failSchema('A multi-rule result contains fields of the wrong type.');
     }
-    const message = typeof result.message === 'string' ? result.message.trim() : '';
-    const reason = typeof result.reason === 'string' ? result.reason.trim() : '';
-    if (
-      message.length > 280 ||
-      reason.length > 280
-    ) {
-      failSchema('A multi-rule result message exceeds the configured limit.');
-    }
+    const message = typeof result.message === 'string'
+      ? result.message.trim().slice(0, 280)
+      : '';
+    const reason = typeof result.reason === 'string'
+      ? result.reason.trim().slice(0, 280)
+      : '';
     if (submittedRuleIds.has(result.ruleId)) {
       failSemantic('Duplicate rules are not allowed in a multi-rule assessment.');
     }

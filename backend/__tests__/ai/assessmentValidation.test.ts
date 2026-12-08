@@ -236,6 +236,16 @@ describe('shared assessment normalization and validation', () => {
     };
     expect(validateMultiRuleAssessment(raw, multiContext)).toEqual(normalized);
     expect(validateAssessment(raw, multiContext)).toEqual(normalized);
+    const boundedText = validateMultiRuleAssessment({
+      results: [{
+        targetId: 'target-1',
+        ruleId: 'rule-a',
+        result: 'violation',
+        message: `Violation: ${'x'.repeat(300)}`,
+        evidenceRefs: ['evidence-1'],
+      }],
+    }, { ...multiContext, allowedRuleIds: new Set(['rule-a']) });
+    expect(boundedText.results[0]?.explanation.length).toBeLessThanOrEqual(280);
 
     expectFailure(
       () => validateMultiRuleAssessment({ results: [raw.results[0]] }, multiContext),

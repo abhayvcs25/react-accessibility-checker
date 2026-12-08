@@ -7,7 +7,11 @@ import {
   type ModelCandidate,
 } from '../../src/ai/config.js';
 import type { ProviderRequest } from '../../src/ai/contracts.js';
-import { createCohereProviderAdapter } from '../../src/ai/cohereProviderClient.js';
+import {
+  COHERE_MIN_REQUEST_TIMEOUT_MS,
+  createCohereProviderAdapter,
+} from '../../src/ai/cohereProviderClient.js';
+import { DEFAULT_ATTEMPT_LEASE_MS } from '../../src/ai/batchLedger.js';
 
 const apiKey = 'test-cohere-api-key';
 const modelId: CandidateModelId = 'command-a-plus-05-2026';
@@ -273,6 +277,24 @@ describe('Cohere provider adapter', () => {
         retryable: true,
         retryAfterMs: 4_000,
       },
+    });
+  });
+
+  it('surfaces upstream error.message on HTTP 400 and keeps timeout < attempt lease', async () => {
+    expect(COHERE_MIN_REQUEST_TIMEOUT_MS).toBeLessThan(DEFAULT_ATTEMPT_LEASE_MS);
+
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({ error: { message: 'bad max_tokens' } }, { status: 400 }),
+    );
+    const adapter = createCohereProviderAdapter({
+      fetcher,
+      environment: { COHERE_API_KEY: apiKey },
+    });
+
+    await expect(adapter.complete(makeRequest())).rejects.toMatchObject({
+      name: 'ProviderRequestError',
+      message: expect.stringContaining('bad max_tokens'),
+      metadata: { kind: 'invalid_request', statusCode: 400 },
     });
   });
 });

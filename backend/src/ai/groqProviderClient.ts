@@ -208,7 +208,7 @@ function parseCompletionBody(
   }
   const text = choice.message.content ?? '';
   const finishReason = choice.finish_reason;
-  if (text.trim().length === 0) {
+  if (text.trim().length === 0 && finishReason !== 'length') {
     throw requestError(
       'malformed_response',
       formatEmptyCompletionMessage('Groq', 'groq', modelId, finishReason),

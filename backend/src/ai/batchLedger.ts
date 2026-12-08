@@ -17,7 +17,7 @@ export type { JsonValue } from './assessmentValidation.js';
 
 const LEDGER_SCHEMA_VERSION = 5;
 const DEFAULT_RETENTION_DAYS = 7;
-const DEFAULT_ATTEMPT_LEASE_MS = 120_000;
+export const DEFAULT_ATTEMPT_LEASE_MS = 180_000;
 const MAX_NORMALIZED_RESULT_BYTES = 1_000_000;
 
 const TERMINAL_STATUSES = [
@@ -192,6 +192,7 @@ export interface CreateAiTargetJobInput {
   providerId?: AiProviderId;
   modelId?: CandidateModelId;
   requestPayload?: JsonValue;
+  evidenceRefIds?: readonly string[];
 }
 
 export interface ExpiredAiTargetJob {
@@ -1826,14 +1827,17 @@ export class BatchLedger {
     });
   }
 
-  createAiTargetJob(input: CreateAiTargetJobInput): void {
+  createAiTargetJob(input: CreateAiTargetJobInput): string {
     requiredText(input.aiJobId, 'aiJobId');
     requiredText(input.analysisId, 'analysisId');
     requiredText(input.targetId, 'targetId');
     const ruleIds = [...new Set(input.ruleIds.map((id) => requiredText(id, 'ruleId')))];
     if (ruleIds.length === 0) throw new TypeError('At least one eligible rule is required.');
     const now = Date.now();
-    this.transaction(() => {
+    const evidenceRefIds = [...new Set(
+      (input.evidenceRefIds ?? []).map((id) => requiredText(id, 'evidenceRefId')),
+    )].sort();
+    return this.transaction(() => {
       this.database.prepare(`
         INSERT INTO ai_target_jobs (
           ai_job_id, analysis_id, target_id, status, attempt_count,
@@ -1852,19 +1856,18 @@ export class BatchLedger {
       );
       const aiJobRow = this.database
         .prepare('SELECT ai_job_id FROM ai_target_jobs WHERE analysis_id = ? AND target_id = ?;')
-        .get(input.analysisId, input.targetId) as DatabaseRow;
+        .get(input.analysisId, input.targetId) as DatabaseRow | undefined;
+      if (!aiJobRow) throw new Error('The AI target job could not be persisted.');
       const aiJobId = toText(aiJobRow.ai_job_id);
       for (const ruleId of ruleIds) {
         this.database.prepare(`
           INSERT INTO target_rule_eligibility (
             analysis_id, target_id, rule_id, status, reason, evidence_ref_ids_json, created_at
-          ) VALUES (?, ?, ?, 'eligible', NULL, '[]', ?)
-          ON CONFLICT(target_id, rule_id) DO UPDATE SET
-            status = 'eligible',
-            reason = NULL;
-        `).run(input.analysisId, input.targetId, ruleId, now);
+          ) VALUES (?, ?, ?, 'eligible', NULL, ?, ?)
+          ON CONFLICT(target_id, rule_id) DO NOTHING;
+        `).run(input.analysisId, input.targetId, ruleId, serializeCanonical(evidenceRefIds), now);
       }
-      void aiJobId;
+      return aiJobId;
     });
   }
 
@@ -1875,24 +1878,18 @@ export class BatchLedger {
     fencingToken: string,
     providerId: AiProviderId,
     modelId: CandidateModelId,
-  ): void {
+  ): boolean {
     requiredText(aiJobId, 'aiJobId');
     requiredText(workerInstanceId, 'workerInstanceId');
     requiredText(attemptId, 'attemptId');
     requiredText(fencingToken, 'fencingToken');
     const now = Date.now();
-    this.transaction(() => {
+    return this.transaction(() => {
       const row = this.database
         .prepare('SELECT status, attempt_count, active_attempt_id, fencing_token, attempt_models_json FROM ai_target_jobs WHERE ai_job_id = ?;')
         .get(aiJobId) as DatabaseRow | undefined;
-      if (!row) throw new Error('The AI target job was not found.');
-      if (toText(row.status) !== 'queued' && toText(row.status) !== 'in_progress') {
-        throw new Error('The AI target job is not claimable.');
-      }
-      if (toNullableText(row.active_attempt_id) !== null &&
-          toNullableText(row.active_attempt_id) !== attemptId) {
-        throw new Error('The AI target already has an active attempt.');
-      }
+      if (!row || toText(row.status) !== 'queued' ||
+          toNullableText(row.active_attempt_id) !== null) return false;
       const attemptCount = toNumber(row.attempt_count);
       if (attemptCount >= 3) throw new Error('A target is limited to three model attempts.');
       let attemptedModels: unknown = [];
@@ -1923,7 +1920,8 @@ export class BatchLedger {
           lease_expires_at = ?,
           attempt_models_json = ?,
           updated_at = ?
-        WHERE ai_job_id = ?;
+        WHERE ai_job_id = ? AND status = 'queued'
+          AND active_attempt_id IS NULL;
       `).run(
         attemptCount + 1,
         attemptId,
@@ -1936,7 +1934,7 @@ export class BatchLedger {
         now,
         aiJobId,
       );
-      if (claim.changes !== 1) throw new Error('The AI target claim could not be recorded.');
+      return claim.changes === 1;
     });
   }
 
@@ -2277,6 +2275,72 @@ export class BatchLedger {
           updated_at = ?
         WHERE ai_job_id = ?;
       `).run(providerId, modelId, now, aiJobId);
+    });
+  }
+
+  tryFailoverRateLimitedAiTargetJob(input: {
+    aiJobId: string;
+    expectedAttemptId: string;
+    expectedFencingToken: string;
+    providerId: AiProviderId;
+    modelId: CandidateModelId;
+    requestPayload: JsonValue;
+  }): boolean {
+    requiredText(input.aiJobId, 'aiJobId');
+    requiredText(input.expectedAttemptId, 'expectedAttemptId');
+    requiredText(input.expectedFencingToken, 'expectedFencingToken');
+    return this.transaction(() => {
+      const row = this.database.prepare(`
+        SELECT status, attempt_count, attempt_models_json, active_attempt_id,
+               fencing_token
+        FROM ai_target_jobs WHERE ai_job_id = ?;
+      `).get(input.aiJobId) as DatabaseRow | undefined;
+      if (
+        !row ||
+        toText(row.status) !== 'in_progress' ||
+        toNullableText(row.active_attempt_id) !== input.expectedAttemptId ||
+        toNullableText(row.fencing_token) !== input.expectedFencingToken
+      ) {
+        return false;
+      }
+      const attempted = JSON.parse(
+        toNullableText(row.attempt_models_json) ?? '[]',
+      ) as unknown;
+      if (!Array.isArray(attempted) || !attempted.every((id) => typeof id === 'string')) {
+        throw new Error('Stored AI target attempt models are invalid.');
+      }
+      const attemptedModels = attempted as string[];
+      if (
+        toNumber(row.attempt_count) >= 3 ||
+        attemptedModels.length >= 3 ||
+        attemptedModels.includes(input.modelId)
+      ) {
+        return false;
+      }
+      const now = Date.now();
+      const updated = this.database.prepare(`
+        UPDATE ai_target_jobs SET
+          status = 'queued',
+          provider_id = ?,
+          model_id = ?,
+          request_payload_json = ?,
+          active_attempt_id = NULL,
+          worker_instance_id = NULL,
+          fencing_token = NULL,
+          lease_expires_at = NULL,
+          updated_at = ?
+        WHERE ai_job_id = ? AND status = 'in_progress'
+          AND active_attempt_id = ? AND fencing_token = ?;
+      `).run(
+        input.providerId,
+        input.modelId,
+        serializeCanonical(input.requestPayload),
+        now,
+        input.aiJobId,
+        input.expectedAttemptId,
+        input.expectedFencingToken,
+      );
+      return updated.changes === 1;
     });
   }
 

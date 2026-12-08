@@ -23,7 +23,11 @@ import { extractHtmlContextResultV2 } from '../../src/services/contextExtraction
 import { adaptReactSourceSnapshot } from '../../src/services/reactSourceAdapter.js';
 import { extractReactSourceTargets } from '../../src/services/reactSourceExtractor.js';
 import { SOURCE_RULE_POLICIES } from '../../src/services/reactSourceRuleMap.js';
-import { runContextualAssessmentJobs } from '../../src/services/contextualAssessmentScheduler.js';
+import {
+  ASSESSMENT_SCHEMA,
+  computeTargetMaxOutputTokens,
+  runContextualAssessmentJobs,
+} from '../../src/services/contextualAssessmentScheduler.js';
 import type { ContextAdapterResult } from '../../src/types/contextV2.js';
 
 const html = '<!doctype html><html><body><button>Continue</button></body></html>';
@@ -230,7 +234,14 @@ describe('contextual assessment scheduler integration', () => {
       properties: {
         results: {
           items: {
-            required: ['targetId', 'ruleId', 'result'],
+            required: [
+              'targetId',
+              'ruleId',
+              'result',
+              'message',
+              'reason',
+              'evidenceRefs',
+            ],
           },
         },
       },
@@ -801,5 +812,47 @@ describe('contextual assessment scheduler integration', () => {
       ledger.close();
       await rm(directory, { recursive: true, force: true });
     }
+  });
+
+  it('requires every declared property in ASSESSMENT_SCHEMA for strict-mode providers', () => {
+    expect(ASSESSMENT_SCHEMA.additionalProperties).toBe(false);
+    expect(new Set(ASSESSMENT_SCHEMA.required)).toEqual(
+      new Set(Object.keys(ASSESSMENT_SCHEMA.properties)),
+    );
+
+    const itemSchema = ASSESSMENT_SCHEMA.properties.results.items;
+    expect(itemSchema.additionalProperties).toBe(false);
+    expect(new Set(itemSchema.required)).toEqual(
+      new Set(Object.keys(itemSchema.properties)),
+    );
+    const containsMaxLength = (value: unknown): boolean => {
+      if (Array.isArray(value)) return value.some(containsMaxLength);
+      if (typeof value !== 'object' || value === null) return false;
+      return Object.entries(value).some(
+        ([key, child]) => key === 'maxLength' || containsMaxLength(child),
+      );
+    };
+    expect(containsMaxLength(ASSESSMENT_SCHEMA)).toBe(false);
+  });
+
+  it('scales maxOutputTokens with rule count and computes >= 2048 for a 5-rule target', () => {
+    expect(computeTargetMaxOutputTokens(5, 16_384)).toBeGreaterThanOrEqual(2_048);
+    expect(computeTargetMaxOutputTokens(5, 16_384)).toBe(3_584);
+    expect(computeTargetMaxOutputTokens(5, 2_048)).toBe(2_048);
+    expect(computeTargetMaxOutputTokens(1, 16_384)).toBe(1_536);
+    expect(
+      computeTargetMaxOutputTokens(
+        1,
+        4_096,
+        'nvidia/nemotron-3.5-lightning:free',
+      ),
+    ).toBe(4_096);
+    expect(
+      computeTargetMaxOutputTokens(
+        1,
+        4_096,
+        'aisingapore/Gemma-SEA-LION-v4-27B-IT',
+      ),
+    ).toBe(4_096);
   });
 });

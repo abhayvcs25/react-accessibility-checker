@@ -298,7 +298,7 @@ export function createBlockRunProviderAdapter(
           });
         }
         const text = choice.message.content;
-        if (text.trim().length === 0) {
+        if (text.trim().length === 0 && choice.finish_reason !== 'length') {
           throw requestError(
             'malformed_response',
             formatEmptyCompletionMessage(

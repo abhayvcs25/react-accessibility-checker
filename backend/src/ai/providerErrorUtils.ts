@@ -16,12 +16,29 @@ export function formatEmptyCompletionMessage(
   return `${providerName} returned an empty completion (finish_reason=${reason}; providerId=${providerId}; modelId=${modelId}).`;
 }
 
+export function formatUpstreamHttpErrorMessage(
+  baseMessage: string,
+  statusCode: number,
+  upstreamMessage: string | null,
+): string {
+  return upstreamMessage
+    ? `${baseMessage} (HTTP ${statusCode}): ${upstreamMessage}`
+    : baseMessage;
+}
+
 export function getSanitizedUpstreamErrorMessage(
   value: unknown,
   secret: string,
 ): string | null {
   const root = isRecord(value) ? value : null;
-  const error = root && isRecord(root.error) ? root.error : root;
+  const firstArrayError =
+    root && Array.isArray(root.errors) && isRecord(root.errors[0])
+      ? root.errors[0]
+      : null;
+  const error =
+    root && isRecord(root.error)
+      ? root.error
+      : firstArrayError ?? root;
   const message =
     error?.message ??
     error?.detail ??

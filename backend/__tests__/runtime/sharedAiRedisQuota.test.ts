@@ -114,4 +114,31 @@ describe('shared AI Redis quota', () => {
       ),
     ).rejects.toThrow('HTTP 409');
   });
+
+  it('serializes calls that together exceed 1000 OTPM in rac:ai:otpm:<model>', async () => {
+    let usedTokens = 0;
+    redisMock.eval.mockImplementation(
+      async (script: string, _numKeys: number, key: string, _member: string, tokens: number, _windowMs: number, limit: number) => {
+        expect(script).toContain("redis.call('ZADD'");
+        expect(key).toBe('rac:ai:otpm:qwen/qwen3.8-27b');
+        if (usedTokens + tokens > limit) {
+          // Simulate window full on first check for second call, then cleared
+          usedTokens = 0;
+          return 25;
+        }
+        usedTokens += tokens;
+        return 0;
+      },
+    );
+
+    const quota = new SharedAiRedisQuota('redis://test');
+    const firstWait = await quota.reserveOutputTokens('qwen/qwen3.8-27b', 600, 60_000, 1_000);
+    expect(firstWait).toBe(0);
+
+    // Second 600-token call exceeds 1000 OTPM, so reserveOutputTokens returns wait time (> 0)
+    // and waitForOutputTokenBudget serializes it until the window clears.
+    await quota.waitForOutputTokenBudget('qwen/qwen3.8-27b', 600, 1_000, 60_000);
+    expect(redisMock.eval).toHaveBeenCalledTimes(3);
+    await quota.close();
+  });
 });

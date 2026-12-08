@@ -296,7 +296,7 @@ export function createNvidiaNimProviderAdapter(
           });
         }
         const text = choice.message.content;
-        if (!text.trim()) {
+        if (!text.trim() && choice.finish_reason !== 'length') {
           throw requestError(
             'malformed_response',
             formatEmptyCompletionMessage(

@@ -342,6 +342,7 @@ export interface ModelCandidate {
     requestsPerDay: number | null;
     tokensPerMinute: number | null;
     tokensPerDay: number | null;
+    outputTokensPerMinute?: number | null;
   };
 }
 
@@ -350,6 +351,11 @@ const operatorReportedGroqLimits = {
   requestsPerDay: 1_000,
   tokensPerMinute: 8_000,
   tokensPerDay: 200_000,
+} as const;
+
+const operatorReportedGroqQwenLimits = {
+  ...operatorReportedGroqLimits,
+  outputTokensPerMinute: 1_000,
 } as const;
 
 const blockedCloudflareLimits = {
@@ -494,7 +500,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     requiredStructuredOutput: 'strict_json_schema',
     structuredOutput: 'strict_json_schema',
     eligibilityReason: operatorVerifiedEligibilityReason,
-    accountLimits: operatorReportedGroqLimits,
+    accountLimits: operatorReportedGroqQwenLimits,
   },
   '@cf/zai-org/glm-4.7-flash': {
     providerId: 'cloudflare-workers-ai',
@@ -642,7 +648,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     maxInputTokens: null,
     maxOutputTokens: 16_384,
     outputLimitEvidence: 'provider_documented',
-    applicationMaxOutputTokens: 2_048,
+    applicationMaxOutputTokens: 16_384,
     publishedPricing: {
       inputUsdPerMillionTokens: 0,
       outputUsdPerMillionTokens: 0,
@@ -885,7 +891,7 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     maxInputTokens: null,
     maxOutputTokens: 65_536,
     outputLimitEvidence: 'provider_documented',
-    applicationMaxOutputTokens: 2_048,
+    applicationMaxOutputTokens: 4_096,
     publishedPricing: {
       inputUsdPerMillionTokens: 0,
       outputUsdPerMillionTokens: 0,
@@ -964,9 +970,9 @@ export const MODEL_CANDIDATES: Record<CandidateModelId, ModelCandidate> = {
     operatorEnabled: true,
     contextTokens: 131_072,
     maxInputTokens: null,
-    maxOutputTokens: 2_048,
+    maxOutputTokens: 4_096,
     outputLimitEvidence: 'application_cap',
-    applicationMaxOutputTokens: 2_048,
+    applicationMaxOutputTokens: 4_096,
     publishedPricing: {
       inputUsdPerMillionTokens: null,
       outputUsdPerMillionTokens: null,
@@ -1158,9 +1164,11 @@ export function isCandidateEligible(
     'requestsPerDay',
     'tokensPerMinute',
     'tokensPerDay',
+    'outputTokensPerMinute',
   ] as const) {
     const limit = candidate.accountLimits[key];
     if (
+      limit !== undefined &&
       limit !== null &&
       (typeof limit !== 'number' ||
         !Number.isSafeInteger(limit) ||

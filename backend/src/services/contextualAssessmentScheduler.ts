@@ -35,7 +35,22 @@ import type { AdvisoryJobOutcome } from './reportAggregation.js';
 const PROMPT_VERSION = 'contextual-assessment-v6';
 const RESULT_SCHEMA_VERSION = 'schema-v2';
 const RULE_REGISTRY_VERSION = 'contextual-rules-v3';
-const MAX_OUTPUT_TOKENS = 4_096;
+const BASE_OUTPUT_TOKENS = 1_024;
+const OUTPUT_TOKENS_PER_RULE = 512;
+
+export function computeTargetMaxOutputTokens(
+  ruleCount: number,
+  modelMaxOutputTokens: number,
+  modelId?: string,
+): number {
+  const scaled =
+    BASE_OUTPUT_TOKENS + Math.max(1, ruleCount) * OUTPUT_TOKENS_PER_RULE;
+  const minimum = modelId === 'nvidia/nemotron-3.5-lightning:free' ||
+      modelId === 'aisingapore/Gemma-SEA-LION-v4-27B-IT'
+    ? 4_096
+    : BASE_OUTPUT_TOKENS;
+  return Math.min(modelMaxOutputTokens, Math.max(minimum, scaled));
+}
 const REQUEST_TIMEOUT_MS = 45_000;
 const MAX_CONTEXT_EVIDENCE_PER_TARGET = 12;
 const MAX_PARENT_CONTEXT_RECORDS = 12;
@@ -73,7 +88,7 @@ const RULE_GUIDANCE: Record<ContextualAssessmentRuleId, string> = {
   'CONTENT-TERM-CONSISTENCY': SOURCE_RULE_POLICIES['CONTENT-TERM-CONSISTENCY'].ruleGuidance,
 };
 
-const ASSESSMENT_SCHEMA = {
+export const ASSESSMENT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   properties: {
@@ -89,14 +104,21 @@ const ASSESSMENT_SCHEMA = {
             type: 'string',
             enum: ['violation', 'pass', 'incomplete'],
           },
-          message: { type: 'string', maxLength: 280 },
-          reason: { type: 'string', maxLength: 280 },
+          message: { type: 'string' },
+          reason: { type: 'string' },
           evidenceRefs: {
             type: 'array',
             items: { type: 'string' },
           },
         },
-        required: ['targetId', 'ruleId', 'result'],
+        required: [
+          'targetId',
+          'ruleId',
+          'result',
+          'message',
+          'reason',
+          'evidenceRefs',
+        ],
       },
     },
   },
@@ -583,9 +605,10 @@ function prepareAssessment(
     })),
     context,
   });
-  const maxOutputTokens = Math.min(
-    MAX_OUTPUT_TOKENS,
+  const maxOutputTokens = computeTargetMaxOutputTokens(
+    ruleIds.length,
     model.applicationMaxOutputTokens,
+    model.modelId,
   );
   const promptVersion = sourceLanguage
     ? `${PROMPT_VERSION}:react-source-v1`

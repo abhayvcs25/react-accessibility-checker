@@ -14,9 +14,13 @@ import {
   type ProviderTokenUsage,
 } from './contracts.js';
 import { extractJsonObjectText } from './assessmentValidation.js';
-import { formatEmptyCompletionMessage } from './providerErrorUtils.js';
+import {
+  formatEmptyCompletionMessage,
+  formatUpstreamHttpErrorMessage,
+  getSanitizedUpstreamErrorMessage,
+} from './providerErrorUtils.js';
 
-const COHERE_MIN_REQUEST_TIMEOUT_MS = 120_000;
+export const COHERE_MIN_REQUEST_TIMEOUT_MS = 120_000;
 
 const COHERE_MODEL_IDS = [
   'command-a-plus-05-2026',
@@ -137,35 +141,64 @@ function classifyHttpError(
   providerCode: string | null,
   providerRequestId: string | null,
   retryAfterMs: number | null,
+  upstreamMessage: string | null = null,
 ): ProviderRequestError {
   const options = { statusCode, providerCode, providerRequestId };
   if (statusCode === 429) {
-    return requestError('rate_limited', 'Cohere rate limit was reached.', {
-      ...options,
-      retryable: true,
-      retryAfterMs,
-    });
+    return requestError(
+      'rate_limited',
+      formatUpstreamHttpErrorMessage('Cohere rate limit was reached.', statusCode, upstreamMessage),
+      {
+        ...options,
+        retryable: true,
+        retryAfterMs,
+      },
+    );
   }
   if (statusCode === 401 || statusCode === 403 || statusCode === 498) {
-    return requestError('authentication', 'Cohere rejected the credentials.', options);
+    return requestError(
+      'authentication',
+      formatUpstreamHttpErrorMessage('Cohere rejected the credentials.', statusCode, upstreamMessage),
+      options,
+    );
   }
   if (statusCode === 402) {
-    return requestError('billing_required', 'Cohere requires an eligible API key.', options);
+    return requestError(
+      'billing_required',
+      formatUpstreamHttpErrorMessage('Cohere requires an eligible API key.', statusCode, upstreamMessage),
+      options,
+    );
   }
   if ([400, 404, 413, 422].includes(statusCode)) {
-    return requestError('invalid_request', 'Cohere rejected the request.', options);
+    return requestError(
+      'invalid_request',
+      formatUpstreamHttpErrorMessage('Cohere rejected the request.', statusCode, upstreamMessage),
+      options,
+    );
   }
   if (statusCode === 499) {
-    return requestError('cancelled', 'Cohere cancelled the request.', options);
+    return requestError(
+      'cancelled',
+      formatUpstreamHttpErrorMessage('Cohere cancelled the request.', statusCode, upstreamMessage),
+      options,
+    );
   }
   if (statusCode >= 500) {
-    return requestError('unavailable', 'Cohere is temporarily unavailable.', {
-      ...options,
-      retryable: true,
-      retryAfterMs,
-    });
+    return requestError(
+      'unavailable',
+      formatUpstreamHttpErrorMessage('Cohere is temporarily unavailable.', statusCode, upstreamMessage),
+      {
+        ...options,
+        retryable: true,
+        retryAfterMs,
+      },
+    );
   }
-  return requestError('unknown', 'Cohere returned an unsuccessful response.', options);
+  return requestError(
+    'unknown',
+    formatUpstreamHttpErrorMessage('Cohere returned an unsuccessful response.', statusCode, upstreamMessage),
+    options,
+  );
 }
 
 function getTextContent(message: unknown): string | null {
@@ -286,6 +319,7 @@ export function createCohereProviderAdapter(
             getErrorCode(body, apiKey),
             providerRequestId,
             getRetryAfterMs(response.headers.get('retry-after')),
+            getSanitizedUpstreamErrorMessage(body, apiKey),
           );
         }
         if (

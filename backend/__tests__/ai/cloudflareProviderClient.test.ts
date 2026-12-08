@@ -626,4 +626,21 @@ describe('Cloudflare Workers AI provider adapter', () => {
       ),
     ]);
   });
+
+  it('surfaces errors[].message on HTTP 400', async () => {
+    const fetcher = createFetch(
+      jsonResponse(
+        { errors: [{ code: 4000, message: 'bad schema parameter' }] },
+        { status: 400 },
+      ),
+    );
+
+    await expect(
+      createAdapter(fetcher).complete(makeRequest(modelIds[0])),
+    ).rejects.toMatchObject({
+      name: 'ProviderRequestError',
+      message: expect.stringContaining('bad schema parameter'),
+      metadata: { kind: 'invalid_request', statusCode: 400 },
+    });
+  });
 });

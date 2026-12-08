@@ -14,7 +14,11 @@ import {
   type ProviderTokenUsage,
 } from './contracts.js';
 import { extractJsonObjectText } from './assessmentValidation.js';
-import { formatEmptyCompletionMessage } from './providerErrorUtils.js';
+import {
+  formatEmptyCompletionMessage,
+  formatUpstreamHttpErrorMessage,
+  getSanitizedUpstreamErrorMessage,
+} from './providerErrorUtils.js';
 
 const CLOUDFLARE_SUPPORTED_MODEL_IDS = [
   '@cf/zai-org/glm-4.7-flash',
@@ -195,7 +199,7 @@ function parseCompletion(
   }
   const text = choice.message.content ?? '';
   const finishReason = choice.finish_reason;
-  if (text.trim().length === 0) {
+  if (text.trim().length === 0 && finishReason !== 'length') {
     throw requestError(
       'malformed_response',
       formatEmptyCompletionMessage(
@@ -284,6 +288,7 @@ function classifyHttpError(
   code: string | null,
   responseRequestId: string | null,
   retryAfterMs: number | null,
+  upstreamMessage: string | null = null,
 ): ProviderRequestError {
   const errorOptions = {
     statusCode,
@@ -349,34 +354,34 @@ function classifyHttpError(
   if (statusCode === 429) {
     return requestError(
       'rate_limited',
-      'Cloudflare Workers AI rate limit was reached.',
+      formatUpstreamHttpErrorMessage('Cloudflare Workers AI rate limit was reached.', statusCode, upstreamMessage),
       { ...errorOptions, retryable: true, retryAfterMs },
     );
   }
   if (statusCode === 401 || statusCode === 403) {
     return requestError(
       'authentication',
-      'Cloudflare rejected the credentials or account permissions.',
+      formatUpstreamHttpErrorMessage('Cloudflare rejected the credentials or account permissions.', statusCode, upstreamMessage),
       errorOptions,
     );
   }
   if ([400, 404, 413, 422].includes(statusCode)) {
     return requestError(
       'invalid_request',
-      'Cloudflare Workers AI rejected the request.',
+      formatUpstreamHttpErrorMessage('Cloudflare Workers AI rejected the request.', statusCode, upstreamMessage),
       errorOptions,
     );
   }
   if (statusCode >= 500) {
     return requestError(
       'unavailable',
-      'Cloudflare Workers AI is temporarily unavailable.',
+      formatUpstreamHttpErrorMessage('Cloudflare Workers AI is temporarily unavailable.', statusCode, upstreamMessage),
       { ...errorOptions, retryable: true, retryAfterMs },
     );
   }
   return requestError(
     'unknown',
-    'Cloudflare Workers AI returned an unsuccessful response.',
+    formatUpstreamHttpErrorMessage('Cloudflare Workers AI returned an unsuccessful response.', statusCode, upstreamMessage),
     errorOptions,
   );
 }
@@ -541,6 +546,7 @@ export function createCloudflareProviderAdapter(
             error.code,
             providerRequestId,
             getRetryAfterMs(response.headers.get('retry-after')),
+            getSanitizedUpstreamErrorMessage(body, credentials.cloudflareApiToken),
           );
         }
         if (isRecord(body) && body.success === false) {
@@ -550,6 +556,7 @@ export function createCloudflareProviderAdapter(
             error.code,
             providerRequestId,
             getRetryAfterMs(response.headers.get('retry-after')),
+            getSanitizedUpstreamErrorMessage(body, credentials.cloudflareApiToken),
           );
         }
 
