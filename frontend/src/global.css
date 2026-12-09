@@ -1,7 +1,7 @@
 @import './tokens.css';
 
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   font-family: var(--design-font-sans);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -29,4 +29,48 @@ input {
 
 ::selection {
   background: #dfdcff;
+}
+
+/* Skip link for keyboard navigation */
+.skip-link {
+  position: absolute;
+  top: -40px;
+  left: 6px;
+  z-index: 1000;
+  padding: 8px;
+  background: var(--design-color-accent);
+  color: var(--design-color-ink);
+  text-decoration: none;
+  border-radius: 0;
+  font-weight: 800;
+  font-size: 12px;
+}
+
+.skip-link:focus {
+  top: 6px;
+  outline: 3px solid var(--design-color-focus);
+  outline-offset: 2px;
+}
+
+/* Theme toggle button */
+.theme-toggle {
+  position: fixed;
+  top: var(--design-space-3);
+  right: var(--design-space-3);
+  z-index: 100;
+  background: var(--design-color-surface);
+  border: var(--design-border-width) solid var(--design-color-border);
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+
+.theme-toggle:focus-visible {
+  outline: 3px solid var(--design-color-focus);
+  outline-offset: 2px;
 }

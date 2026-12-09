@@ -257,8 +257,10 @@ export function createCohereProviderAdapter(
           model: request.modelId,
           messages: request.messages,
           max_tokens: request.maxOutputTokens,
-          ...(request.modelId.startsWith('command-a-')
-            ? { thinking: { type: 'disabled' } }
+          ...(request.modelId === 'command-a-plus-05-2026'
+            ? { thinking: { type: 'enabled' } }
+            : request.modelId.startsWith('command-a-')
+              ? { thinking: { type: 'disabled' } }
             : {}),
           response_format: {
             type: 'json_object',

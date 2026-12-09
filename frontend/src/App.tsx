@@ -1,8 +1,42 @@
-import { useRef, useState, Suspense, lazy } from 'react'
+import { useRef, useState, useEffect, Suspense, lazy } from 'react'
 import { ModeSelector } from './components/ModeSelector'
 import { FilePicker } from './components/FilePicker'
 import { FileDetails } from './components/FileDetails'
 import { AnalysisActions } from './components/AnalysisActions'
+
+function ThemeToggle() {
+  const [isDark, setIsDark] = useState(false)
+
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('theme')
+    if (savedTheme === 'dark') {
+      setIsDark(true)
+      document.documentElement.setAttribute('data-theme', 'dark')
+    }
+  }, [])
+
+  function toggleTheme() {
+    if (isDark) {
+      document.documentElement.removeAttribute('data-theme')
+      localStorage.setItem('theme', 'light')
+    } else {
+      document.documentElement.setAttribute('data-theme', 'dark')
+      localStorage.setItem('theme', 'dark')
+    }
+    setIsDark(!isDark)
+  }
+
+  return (
+    <button
+      className="theme-toggle"
+      onClick={toggleTheme}
+      aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+      title="Toggle dark mode"
+    >
+      {isDark ? '☀️' : '🌙'}
+    </button>
+  )
+}
 
 // Lazy-load heavy components to reduce initial bundle size
 const AnalysisReport = lazy(() => import('./components/AnalysisReport').then(m => ({ default: m.AnalysisReport })))
@@ -625,6 +659,8 @@ function App() {
               : 'React project checker'}
         </span>
       </header>
+
+      <ThemeToggle />
 
       <section className="workspace" aria-labelledby="page-title">
         <ModeSelector mode={mode} onModeChange={handleModeSwitch} />

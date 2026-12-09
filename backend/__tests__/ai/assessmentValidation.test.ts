@@ -322,4 +322,28 @@ describe('shared assessment normalization and validation', () => {
       }],
     });
   });
+
+  it('normalizes missing or empty reasons for incomplete multi-rule results', () => {
+    const multiContext = {
+      ...context,
+      schemaVersion: 'schema-v2',
+      allowedRuleIds: new Set(['rule-a']),
+    };
+    const base = {
+      targetId: 'target-1',
+      ruleId: 'rule-a',
+      result: 'incomplete',
+      evidenceRefs: [],
+    };
+
+    for (const result of [base, { ...base, reason: '' }]) {
+      expect(validateMultiRuleAssessment({ results: [result] }, multiContext)).toMatchObject({
+        results: [{
+          status: 'insufficient_context',
+          explanation: 'Insufficient context: The supplied context does not support a reliable determination.',
+          evidenceRefs: [],
+        }],
+      });
+    }
+  });
 });

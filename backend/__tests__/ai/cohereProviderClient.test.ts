@@ -116,7 +116,7 @@ describe('Cohere provider adapter', () => {
         { role: 'user', content: 'Check the supplied content.' },
       ],
       max_tokens: 2_048,
-      thinking: { type: 'disabled' },
+      thinking: { type: 'enabled' },
       response_format: {
         type: 'json_object',
         schema,

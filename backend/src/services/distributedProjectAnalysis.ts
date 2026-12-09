@@ -960,8 +960,17 @@ export class DistributedProjectAnalysis {
       const model = eligibleModels.length > 0
         ? eligibleModels[index % eligibleModels.length]
         : undefined;
-      const prepared = model
-        ? prepareDistributedAssessment(unit, model, persistentTargetId)
+      const eligibleRuleIds = unit.ruleEligibility
+        ? unit.ruleEligibility
+            .filter((eligibility) => eligibility.status === 'eligible')
+            .map((eligibility) => eligibility.ruleId)
+        : unit.rules ?? [];
+      const prepared = model && eligibleRuleIds.length > 0
+        ? prepareDistributedAssessment(
+            { ...unit, rules: eligibleRuleIds },
+            model,
+            persistentTargetId,
+          )
         : undefined;
       const evidenceRefIds = prepared?.prepared.job.evidenceRefIds ?? [];
       for (const eligibility of unit.ruleEligibility ?? []) {

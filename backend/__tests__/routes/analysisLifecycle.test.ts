@@ -255,7 +255,7 @@ describe('distributed project analysis lifecycle', () => {
     form.append(
       'files',
       new Blob([
-        'export const App = () => (<main><button>Save item</button></main>);',
+        'export const App = () => (<main><img src="/product.png" /><button>Save item</button></main>);',
       ]),
       'src/App.tsx',
     );
@@ -279,7 +279,8 @@ describe('distributed project analysis lifecycle', () => {
 
     const beforeRun = await coordinator.getStatus(accepted.analysisId);
     expect(beforeRun?.aiRunRequested).toBe(false);
-    expect(beforeRun?.targets.eligible).toBeGreaterThan(0);
+    expect(beforeRun?.targets.extracted).toBe(2);
+    expect(beforeRun?.targets.eligible).toBe(1);
     expect(queuedAi).toHaveLength(0);
 
     const runResponse = await fetch(
@@ -291,7 +292,7 @@ describe('distributed project analysis lifecycle', () => {
       analysisId: accepted.analysisId,
       status: { aiRunRequested: true, phase: 'ai' },
     });
-    expect(queuedAi.length).toBeGreaterThan(0);
+    expect(queuedAi).toHaveLength(1);
     expect(ledger.getDistributedJobCounts(accepted.analysisId).ai.total).toBe(
       queuedAi.length,
     );

@@ -128,7 +128,7 @@ export const ASSESSMENT_SCHEMA = {
 const SYSTEM_PROMPT = [
   'Assess only the supplied bounded accessibility context and independently give one evidence-based decision for every submitted rule.',
   'Return one JSON object with a results array. Each item must include the exact targetId, ruleId, and result value: violation, pass, or incomplete.',
-  'For violation or pass, include a concise message of at most 30 words and evidenceRefs containing only supplied reference IDs. If evidence or a concise rationale is insufficient, use incomplete. A short reason may be included for incomplete results.',
+  'For every result, include a non-empty reason. For violation or pass, include a concise message of at most 30 words and evidenceRefs containing only supplied reference IDs; the reason should briefly support the decision. If evidence or a concise rationale is insufficient, use incomplete and explain what evidence is missing in reason.',
   'Do not make a definitive WCAG conformance claim.',
   'Do not suggest IBM, another analyzer, a generic website, or an external source; answer from the supplied context only.',
   'Do not infer facts that are absent from the context and do not treat missing evidence as proof of an issue or no issue.',
