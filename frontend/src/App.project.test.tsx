@@ -123,9 +123,15 @@ describe('project analysis flow', () => {
     expect(analyzeButton).toBeEnabled()
     fireEvent.click(analyzeButton)
 
-    expect(await screen.findByRole('heading', { name: 'Project analysis report' })).toBeInTheDocument()
+    expect(await screen.findByRole(
+      'heading',
+      { name: 'Project analysis report' },
+      { timeout: 5000 },
+    )).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'IBM Equal Access findings' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'IBM Static Analysis Summary' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Model advice' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'AI Contextual Review Summary' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Rule coverage' })).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock.mock.calls[0]?.[0]).toBe('http://localhost:3001/api/analyze-project')

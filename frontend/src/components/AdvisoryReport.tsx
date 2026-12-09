@@ -1,30 +1,195 @@
 import { useState } from 'react'
-import { type AdvisoryReport } from '../types'
-import { getAdvisoryStatusMessage, getEmptyAssessmentMessage, getEquivalentModelNames } from '../utils'
+import { type AdvisoryFindingGroup, type AdvisoryJobReport, type AdvisoryReport } from '../types'
 
 interface AdvisoryReportProps {
   advisoryReport: AdvisoryReport
   showFixingPrompt?: boolean
 }
 
-function formatStatus(status: string): string {
+type FindingBucket = 'potential_issue' | 'insufficient_context' | 'no_issue_detected'
+
+function getFindingBucket(finding: AdvisoryFindingGroup): FindingBucket | null {
+  const statuses = finding.assessments.map((assessment) => assessment.status)
+  if (statuses.includes('potential_issue')) return 'potential_issue'
+  if (statuses.includes('insufficient_context') || finding.agreement === 'insufficient_context') {
+    return 'insufficient_context'
+  }
+  if (statuses.length > 0 && statuses.every((status) => status === 'no_issue_detected')) {
+    return 'no_issue_detected'
+  }
+  return null
+}
+
+function getFindingKey(targetId: string, ruleId: string): string {
+  return `${targetId}\u0000${ruleId}`
+}
+
+function getFindingPath(finding: AdvisoryFindingGroup): string {
+  return finding.sourceLocation?.file ?? finding.componentRef
+}
+
+function getFindingLocation(finding: AdvisoryFindingGroup): string {
+  if (finding.sourceLocation) {
+    return `${finding.sourceLocation.file}:${finding.sourceLocation.startLine}:${finding.sourceLocation.startColumn}`
+  }
+  return finding.domPath ?? finding.componentRef
+}
+
+function sortPotentialFindings(left: AdvisoryFindingGroup, right: AdvisoryFindingGroup): number {
+  const issueCountDifference = right.issueCount - left.issueCount
+  if (issueCountDifference !== 0) return issueCountDifference
+  const pathDifference = getFindingPath(left).localeCompare(getFindingPath(right))
+  if (pathDifference !== 0) return pathDifference
+  const lineDifference =
+    (left.sourceLocation?.startLine ?? 0) - (right.sourceLocation?.startLine ?? 0)
+  return lineDifference || left.ruleId.localeCompare(right.ruleId)
+}
+
+function getReason(finding: AdvisoryFindingGroup, bucket: FindingBucket): string {
+  const matchingAssessment = finding.assessments.find(
+    (assessment) => assessment.status === bucket,
+  )
+  if (matchingAssessment) return matchingAssessment.explanation
+  if (bucket === 'insufficient_context') return 'This rule needs a manual check.'
+  if (bucket === 'no_issue_detected') return 'No issue was detected in the supplied evidence.'
+  return 'The assessment identified a potential issue.'
+}
+
+function getModelEvidenceLabel(finding: AdvisoryFindingGroup): string {
+  const modelNames = [...new Set(
+    finding.assessments.map((assessment) => `${assessment.providerId}/${assessment.modelId}`),
+  )]
+  const evidenceIds = [...new Set(
+    finding.assessments.flatMap((assessment) => assessment.evidence.map((evidence) => evidence.id)),
+  )]
+  const modelLabel = modelNames.length === 1 ? modelNames[0] : `${modelNames.length} models`
+  const evidenceLabel = evidenceIds.length === 0
+    ? 'none'
+    : evidenceIds.length === 1
+      ? evidenceIds[0]
+      : `${evidenceIds.length} references`
+  return `Model: ${modelLabel || 'unavailable'} · Evidence: ${evidenceLabel}`
+}
+
+function getJobLocation(job: AdvisoryJobReport): string {
+  if (job.sourceLocation) {
+    return `${job.sourceLocation.file}:${job.sourceLocation.startLine}:${job.sourceLocation.startColumn}`
+  }
+  return job.domPath ?? job.componentRef
+}
+
+function getJobReason(job: AdvisoryJobReport): string {
+  const details = [
+    job.status.replaceAll('_', ' '),
+    `validation ${job.validationStatus}`,
+    job.errorClass?.replaceAll('_', ' '),
+  ].filter(Boolean)
+  return `No validated result: ${details.join(' · ')}.`
+}
+
+function Excerpt({ code, label }: { code: string; label: string }) {
+  const lines = code.split(/\r\n|\n|\r/)
+  const preview = lines.slice(0, 8).join('\n')
+  const hasMoreLines = lines.length > 8
+
+  return (
+    <div className="advisory-source-excerpt">
+      <span className="advisory-source-label">{label}</span>
+      <pre><code>{preview}</code></pre>
+      {hasMoreLines && (
+        <details>
+          <summary>Show full excerpt</summary>
+          <pre><code>{code}</code></pre>
+        </details>
+      )}
+    </div>
+  )
+}
+
+function FindingCard({
+  finding,
+  bucket,
+}: {
+  finding: AdvisoryFindingGroup
+  bucket: FindingBucket
+}) {
+  const disagreement =
+    finding.agreement === 'disagreement' ||
+    new Set(finding.assessments.map((assessment) => assessment.status)).size > 1
+  const statusLabel = bucket === 'potential_issue'
+    ? 'Potential Issue'
+    : bucket === 'insufficient_context'
+      ? 'Needs Manual Check'
+      : 'Passed'
+  const code = finding.sourceExcerpt ?? finding.htmlSnippet
+
+  return (
+    <li className="advisory-priority-item">
+      <div className="advisory-card-heading">
+        <span className="advisory-tag" data-status={bucket}>{statusLabel}</span>
+        <code className="finding-rule">{finding.ruleId}</code>
+        <code className="advisory-finding-location">{getFindingLocation(finding)}</code>
+      </div>
+      <p className="advisory-finding-reason">{getReason(finding, bucket)}</p>
+      <p className="advisory-finding-models">{getModelEvidenceLabel(finding)}</p>
+      {code && (
+        <Excerpt
+          code={code}
+          label={finding.sourceLanguage?.toUpperCase() ?? (finding.htmlSnippet ? 'HTML' : 'Source')}
+        />
+      )}
+      {disagreement && (
+        <details className="advisory-model-details">
+          <summary>Model details</summary>
+          <ul>
+            {finding.assessments.map((assessment) => (
+              <li key={assessment.jobId}>
+                <strong>{assessment.providerId}/{assessment.modelId}</strong>
+                {' · '}{assessment.status.replaceAll('_', ' ')}: {assessment.explanation}
+                <span>
+                  {' · Evidence: '}
+                  {assessment.evidence.length > 0
+                    ? assessment.evidence.map((evidence) => evidence.id).join(', ')
+                    : 'none'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </li>
+  )
+}
+
+function WithheldJobCard({ job }: { job: AdvisoryJobReport }) {
+  return (
+    <li className="advisory-priority-item">
+      <div className="advisory-card-heading">
+        <span className="advisory-tag" data-status="insufficient_context">Needs Manual Check</span>
+        <code className="finding-rule">{job.ruleId}</code>
+        <code className="advisory-finding-location">{getJobLocation(job)}</code>
+      </div>
+      <p className="advisory-finding-reason">{getJobReason(job)}</p>
+      <p className="advisory-finding-models">
+        Model: {job.providerId}/{job.modelId} · Evidence: unavailable
+      </p>
+    </li>
+  )
+}
+
+function getReportStateNote(status: AdvisoryReport['status']): string {
   switch (status) {
-    case 'unanimous_issue':
-      return 'Potential violation'
-    case 'unanimous_no_issue':
-      return 'No issue detected'
-    case 'issue_detected':
-      return 'Potential violation detected'
-    case 'disagreement':
-      return 'Disagreement'
-    case 'insufficient_context':
-      return 'Insufficient context (abstention)'
-    case 'potential_issue':
-      return 'Potential issue'
-    case 'no_issue_detected':
-      return 'No issue detected'
-    default:
-      return status.replaceAll('_', ' ')
+    case 'partial':
+      return 'Partial review. Unvalidated work is excluded from Passed Checks.'
+    case 'queued':
+    case 'in_progress':
+      return 'Only validated results appear in these counts; pending work is not counted as passed.'
+    case 'failed':
+      return 'Review did not complete. Unvalidated work is not counted as passed.'
+    case 'not_run':
+      return 'No AI results are available; empty buckets do not mean checks passed.'
+    case 'completed':
+      return 'Advisory results are separate from IBM findings and do not establish conformance.'
   }
 }
 
@@ -34,15 +199,15 @@ function copyToClipboard(text: string): Promise<void> {
 
 function getEmptyPromptMessage(report: AdvisoryReport): string {
   if (report.findings.length === 0 && report.assessmentGroups.length > 0) {
-    return 'No prompt was generated because validated assessments did not identify a potential issue. "No issue detected" and "insufficient context" results are not turned into fixes.'
+    return 'No fixing prompt was generated because no potential issue was reported.'
   }
   if (report.status === 'failed') {
-    return 'No prompt was generated because there are no validated actionable results. Failed, blocked, and invalid assessments are never used as fixing instructions.'
+    return 'No fixing prompt is available because the review did not return validated actionable results.'
   }
   if (report.status === 'queued' || report.status === 'in_progress') {
-    return 'No prompt is available yet. A prompt is generated only from validated actionable results.'
+    return 'A fixing prompt will be available when validated actionable results are returned.'
   }
-  return 'No prompt was generated because there are no validated actionable advisory findings.'
+  return 'No validated actionable advisory findings are available for a fixing prompt.'
 }
 
 export function AdvisoryReport({
@@ -51,263 +216,213 @@ export function AdvisoryReport({
 }: AdvisoryReportProps) {
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
 
-  const completedAndFailedModels = advisoryReport.models.filter(
-    (model) => model.status === 'completed' || model.status === 'failed'
+  const buckets = advisoryReport.assessmentGroups.reduce(
+    (grouped, finding) => {
+      const bucket = getFindingBucket(finding)
+      if (bucket) grouped[bucket].push(finding)
+      return grouped
+    },
+    {
+      potential_issue: [] as AdvisoryFindingGroup[],
+      insufficient_context: [] as AdvisoryFindingGroup[],
+      no_issue_detected: [] as AdvisoryFindingGroup[],
+    },
   )
+  buckets.potential_issue.sort(sortPotentialFindings)
+
+  const assessedKeys = new Set(
+    advisoryReport.assessmentGroups.map((finding) =>
+      getFindingKey(finding.targetId, finding.ruleId),
+    ),
+  )
+  const withheldJobsByKey = new Map<string, AdvisoryJobReport>()
+  for (const job of advisoryReport.jobs) {
+    if (job.status === 'succeeded' && job.validationStatus === 'valid') continue
+    const key = getFindingKey(job.targetId, job.ruleId)
+    if (!assessedKeys.has(key) && !withheldJobsByKey.has(key)) {
+      withheldJobsByKey.set(key, job)
+    }
+  }
+  const withheldJobs = [...withheldJobsByKey.values()]
+  const needsManualCount = buckets.insufficient_context.length + withheldJobs.length
+  const completedOrFailedModels = advisoryReport.models.filter(
+    (model) => model.status === 'completed' || model.status === 'failed',
+  )
+  const totalPriorityItems =
+    buckets.potential_issue.length +
+    buckets.insufficient_context.length +
+    buckets.no_issue_detected.length +
+    withheldJobs.length
 
   const handleCopyPrompt = async () => {
     if (!advisoryReport.fixingPrompt) return
     try {
       await copyToClipboard(advisoryReport.fixingPrompt)
       setCopyFeedback('Prompt copied to clipboard')
-      setTimeout(() => setCopyFeedback(null), 3000)
+      window.setTimeout(() => setCopyFeedback(null), 3000)
     } catch {
       setCopyFeedback('Failed to copy prompt')
-      setTimeout(() => setCopyFeedback(null), 3000)
+      window.setTimeout(() => setCopyFeedback(null), 3000)
     }
   }
 
   return (
     <section className="advisory-report" aria-labelledby="advisory-report-title">
-      <div className="findings-heading">
-        <h3 id="advisory-report-title">Separate AI assessments and findings</h3>
-        <span aria-label={`${advisoryReport.assessmentGroups.length} validated assessment groups`}>
-          {advisoryReport.assessmentGroups.length}
-        </span>
-      </div>
-      <p className="advisory-report-note" role="status">
-        {getAdvisoryStatusMessage(advisoryReport)} Advisory assessments never change IBM findings or counts and do not establish WCAG conformance.
-      </p>
-      <p className="advisory-count-note">
-        {advisoryReport.assessmentGroups.length} validated assessment group(s);{' '}
-        {advisoryReport.findings.length} group(s) include at least one potential issue.
-      </p>
-
-      {completedAndFailedModels.length > 0 && (
-        <div className="model-dropdown-wrapper">
-          <label htmlFor="model-select" className="visually-hidden">
-            Select a completed or failed model
-          </label>
-          <select
-            id="model-select"
-            className="model-dropdown"
-            aria-label="Completed and failed models"
-            defaultValue=""
-          >
-            <option value="" disabled selected>
-              Select model ({completedAndFailedModels.length})
-            </option>
-            {completedAndFailedModels.map((model) => (
-              <option key={`${model.providerId}-${model.modelId}`} value={`${model.providerId}/${model.modelId}`}>
-                {model.modelId} ({model.providerId})
-              </option>
-            ))}
-          </select>
+      <h3 id="advisory-report-title" className="advisory-summary-title">
+        AI Contextual Review Summary
+      </h3>
+      <dl className="advisory-summary-grid">
+        <div>
+          <dt>Potential Issues</dt>
+          <dd>{buckets.potential_issue.length}</dd>
         </div>
-      )}
+        <div>
+          <dt>Needs Manual Check</dt>
+          <dd>{needsManualCount}</dd>
+        </div>
+        <div>
+          <dt>Passed Checks</dt>
+          <dd>{buckets.no_issue_detected.length}</dd>
+        </div>
+      </dl>
+      <p className="advisory-report-note">{getReportStateNote(advisoryReport.status)}</p>
 
-      {advisoryReport.jobs.length > 0 && (
+      {(advisoryReport.models.length > 0 || advisoryReport.jobs.length > 0) && (
         <details className="advisory-job-details">
-          <summary>Per-job outcomes ({advisoryReport.jobs.length})</summary>
-          <ul className="advisory-job-list">
-            {advisoryReport.jobs.map((job) => (
-              <li key={job.jobId}>
-                Target <code>{job.targetId}</code> —{' '}
-                <code>
-                  {job.providerId}/{job.modelId}
-                </code>{' '}
-                — <code>{job.ruleId}</code>: {formatStatus(job.status)}; validation{' '}
-                {formatStatus(job.validationStatus)}
-                {job.errorClass ? `; ${job.errorClass}` : ''}
-                {job.providerRequestId ? `; request ${job.providerRequestId}` : ''}
-                {`; tokens in ${job.inputTokens ?? 'unknown'}, out ${job.outputTokens ?? 'unknown'} (${job.tokenUsageSource}).`}
-                {job.attemptCount !== undefined
-                  ? ` Attempts: ${job.attemptCount}${job.attemptedModelIds?.length
-                    ? ` (${job.attemptedModelIds.join(', ')})`
-                    : ''}.`
-                  : ''}
-                {job.domPath || job.htmlSnippet || job.sourceExcerpt || job.sourceLocation ? (
-                  <dl className="finding-details advisory-job-location">
-                    {job.sourceLocation && (
-                      <div>
-                        <dt>Source location</dt>
-                        <dd>
-                          <code>
-                            {job.sourceLocation.file}:{job.sourceLocation.startLine}:{job.sourceLocation.startColumn}–{job.sourceLocation.endLine}:{job.sourceLocation.endColumn}
-                          </code>
-                        </dd>
-                      </div>
-                    )}
-                    {job.domPath && (
-                      <div>
-                        <dt>DOM path</dt>
-                        <dd>
-                          <code>{job.domPath}</code>
-                        </dd>
-                      </div>
-                    )}
-                    {job.htmlSnippet && (
-                      <div>
-                        <dt>HTML snippet</dt>
-                        <dd>
-                          <pre>
-                            <code>{job.htmlSnippet}</code>
-                          </pre>
-                        </dd>
-                      </div>
-                    )}
-                    {job.sourceExcerpt && (
-                      <div>
-                        <dt>{job.sourceLanguage?.toUpperCase() ?? 'Source'} excerpt</dt>
-                        <dd>
-                          <pre>
-                            <code>{job.sourceExcerpt}</code>
-                          </pre>
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-                ) : (
-                  <p>Element source location is unavailable.</p>
-                )}
-              </li>
-            ))}
-          </ul>
+          <summary>
+            Models and raw diagnostics ({advisoryReport.models.length} models ·{' '}
+            {advisoryReport.jobs.length} jobs)
+          </summary>
+          {completedOrFailedModels.length > 0 && (
+            <div className="model-dropdown-wrapper">
+              <label htmlFor="model-select" className="visually-hidden">
+                Select a completed or failed model
+              </label>
+              <select
+                id="model-select"
+                className="model-dropdown"
+                aria-label="Completed and failed models"
+                defaultValue=""
+              >
+                <option value="" disabled>
+                  Select model ({completedOrFailedModels.length})
+                </option>
+                {completedOrFailedModels.map((model) => (
+                  <option
+                    key={`${model.providerId}-${model.modelId}`}
+                    value={`${model.providerId}/${model.modelId}`}
+                  >
+                    {model.modelId} ({model.providerId})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {advisoryReport.models.length > 0 && (
+            <ul className="advisory-diagnostic-list">
+              {advisoryReport.models.map((model) => (
+                <li key={`${model.providerId}-${model.modelId}`}>
+                  <strong>{model.providerId}/{model.modelId}</strong>
+                  {' · '}{model.status.replaceAll('_', ' ')}
+                  {model.reason ? ` · ${model.reason}` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+          {advisoryReport.jobs.length > 0 && (
+            <ul className="advisory-job-list">
+              {advisoryReport.jobs.map((job) => (
+                <li key={job.jobId}>
+                  <code>{job.ruleId}</code> · {job.providerId}/{job.modelId} ·{' '}
+                  {job.status.replaceAll('_', ' ')} / {job.validationStatus}
+                  {job.errorClass ? ` · ${job.errorClass}` : ''}
+                  {job.providerRequestId ? ` · request ${job.providerRequestId}` : ''}
+                  {`; tokens in ${job.inputTokens ?? 'unknown'}, out ${job.outputTokens ?? 'unknown'} (${job.tokenUsageSource})`}
+                  {job.attemptCount !== undefined ? ` · ${job.attemptCount} attempt(s)` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
           {advisoryReport.omittedJobCount > 0 && (
             <p>{advisoryReport.omittedJobCount} additional jobs are omitted from this report.</p>
           )}
         </details>
       )}
 
-      {advisoryReport.assessmentGroups.length === 0 ? (
-        <p className="empty-findings">{getEmptyAssessmentMessage(advisoryReport)}</p>
-      ) : (
-        <ol className="advisory-finding-list">
-          {advisoryReport.assessmentGroups.map((finding) => (
-            <li className="advisory-finding-item" key={`${finding.targetId}-${finding.ruleId}`}>
-              <div className="finding-topline">
-                <span className="advisory-tag">{formatStatus(finding.agreement)}</span>
-                <span className="advisory-tag advisory-tag-subtle">
-                  {finding.issueCount} of {finding.decisiveCount} decisive assessments flagged;{' '}
-                  {finding.abstentionCount} abstained
-                </span>
-                <code className="finding-rule">{finding.ruleId}</code>
-              </div>
-              <dl className="finding-details">
-                {finding.sourceLocation && (
-                  <div>
-                    <dt>Source location</dt>
-                    <dd>
-                      <code>
-                        {finding.sourceLocation.file}:{finding.sourceLocation.startLine}:{finding.sourceLocation.startColumn}–{finding.sourceLocation.endLine}:{finding.sourceLocation.endColumn}
-                      </code>
-                    </dd>
-                  </div>
-                )}
-                {finding.domPath && (
-                  <div>
-                    <dt>DOM path</dt>
-                    <dd>
-                      <code>{finding.domPath}</code>
-                    </dd>
-                  </div>
-                )}
-                {finding.htmlSnippet && (
-                  <div>
-                    <dt>HTML snippet</dt>
-                    <dd>
-                      <pre>
-                        <code>{finding.htmlSnippet}</code>
-                      </pre>
-                    </dd>
-                  </div>
-                )}
-                {finding.sourceExcerpt && (
-                  <div>
-                    <dt>{finding.sourceLanguage?.toUpperCase() ?? 'Source'} excerpt</dt>
-                    <dd>
-                      <pre>
-                        <code>{finding.sourceExcerpt}</code>
-                      </pre>
-                    </dd>
-                  </div>
-                )}
-                {!finding.domPath && !finding.htmlSnippet && !finding.sourceExcerpt && !finding.sourceLocation && (
-                  <div>
-                    <dt>Element location</dt>
-                    <dd>Source location unavailable.</dd>
-                  </div>
-                )}
-                {finding.relatedIbmIssueIds.length > 0 && (
-                  <div>
-                    <dt>Separate IBM references</dt>
-                    <dd>
-                      {finding.relatedIbmIssueIds.join(', ')}
-                      {finding.omittedIbmIssueCount > 0
-                        ? `, plus ${finding.omittedIbmIssueCount} omitted`
-                        : ''}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-              <div className="advisory-equivalent-findings">
-                <strong>
-                  Exact matching validated assessments (same status, explanation, and evidence references)
-                </strong>
-                <ul>
-                  {finding.equivalentFindings.map((equivalent) => (
-                    <li key={`${equivalent.status}-${equivalent.jobIds.join(',')}`}>
-                      {formatStatus(equivalent.status)} from {equivalent.modelCount} model(s)
-                      {': '}
-                      {getEquivalentModelNames(finding, equivalent).join(', ')}; evidence refs:{' '}
-                      {equivalent.evidenceRefIds.length > 0
-                        ? equivalent.evidenceRefIds.join(', ')
-                        : 'none'}
-                      {equivalent.omittedEvidenceCount > 0
-                        ? `, plus ${equivalent.omittedEvidenceCount} omitted`
-                        : ''}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <ul className="advisory-assessment-list">
-                {finding.assessments.map((assessment) => (
-                  <li key={assessment.jobId}>
-                    <strong>
-                      {assessment.providerId}/{assessment.modelId}
-                    </strong>
-                    : {formatStatus(assessment.status)} — {assessment.explanation}
-                    <span className="advisory-assessment-location">
-                      {' '}Assessment for this source element.
-                    </span>
-                    {assessment.confidence !== undefined && (
-                      <span>
-                        {' '}
-                        Model-reported confidence (uncalibrated): {assessment.confidence.toFixed(2)}.
-                      </span>
-                    )}
-                    {assessment.evidence.length > 0 && (
-                      <ul className="advisory-evidence-list">
-                        {assessment.evidence.map((evidence) => (
-                          <li key={evidence.id}>
-                            <code>{evidence.id}</code>
-                            {evidence.text ? ` — ${evidence.text}` : ''}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {assessment.omittedEvidenceCount > 0 && (
-                      <span>
-                        {' '}
-                        {assessment.omittedEvidenceCount} additional evidence references omitted.
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ol>
+      <div className="advisory-priority-groups">
+        <details className="advisory-priority-group" open>
+          <summary>
+            <span>Confirmed &amp; Potential Violations</span>
+            <span className="advisory-priority-label">Fix First</span>
+            <span className="advisory-priority-count">{buckets.potential_issue.length}</span>
+          </summary>
+          {buckets.potential_issue.length > 0 ? (
+            <ol className="advisory-priority-list">
+              {buckets.potential_issue.map((finding) => (
+                <FindingCard
+                  key={`${finding.targetId}-${finding.ruleId}`}
+                  finding={finding}
+                  bucket="potential_issue"
+                />
+              ))}
+            </ol>
+          ) : (
+            <p className="advisory-empty-bucket">No potential issue groups were reported.</p>
+          )}
+        </details>
+
+        <details className="advisory-priority-group">
+          <summary>
+            <span>Needs Manual Check</span>
+            <span className="advisory-priority-label">Review Required</span>
+            <span className="advisory-priority-count">{needsManualCount}</span>
+          </summary>
+          {needsManualCount > 0 ? (
+            <ol className="advisory-priority-list">
+              {buckets.insufficient_context.map((finding) => (
+                <FindingCard
+                  key={`${finding.targetId}-${finding.ruleId}`}
+                  finding={finding}
+                  bucket="insufficient_context"
+                />
+              ))}
+              {withheldJobs.map((job) => (
+                <WithheldJobCard key={job.jobId} job={job} />
+              ))}
+            </ol>
+          ) : (
+            <p className="advisory-empty-bucket">No manual-check or withheld results were reported.</p>
+          )}
+        </details>
+
+        <details className="advisory-priority-group">
+          <summary>
+            <span>Passed / No Issues Detected</span>
+            <span className="advisory-priority-label">Lowest Priority</span>
+            <span className="advisory-priority-count">{buckets.no_issue_detected.length}</span>
+          </summary>
+          {buckets.no_issue_detected.length > 0 ? (
+            <ol className="advisory-priority-list">
+              {buckets.no_issue_detected.map((finding) => (
+                <FindingCard
+                  key={`${finding.targetId}-${finding.ruleId}`}
+                  finding={finding}
+                  bucket="no_issue_detected"
+                />
+              ))}
+            </ol>
+          ) : (
+            <p className="advisory-empty-bucket">No validated no-issue checks were returned.</p>
+          )}
+        </details>
+      </div>
+      {advisoryReport.omittedJobCount > 0 && (
+        <p className="advisory-report-note">
+          {advisoryReport.omittedJobCount} omitted job(s) are not included in the bucket counts.
+        </p>
+      )}
+      {totalPriorityItems === 0 && advisoryReport.assessmentGroups.length === 0 && (
+        <p className="empty-findings">No validated assessment groups or withheld job results were returned.</p>
       )}
 
       {showFixingPrompt && (

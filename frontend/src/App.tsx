@@ -437,9 +437,6 @@ function App() {
     }
   }
 
-  const activeFilename = report ? report.filename : sourceReport ? sourceReport.filename : null
-  const activeFindingsCount = report ? report.summary.total : sourceReport ? sourceReport.advisoryReport.findings.length : 0
-
   const announcement =
     mode === 'project' && isAnalyzing && distributedStatus
       ? `Distributed analysis ${distributedStatus.status}. IBM: ${distributedStatus.counts.ibm.completed} of ${distributedStatus.counts.ibm.total} artifacts complete; ${distributedStatus.counts.ibm.running} running. AI: ${distributedStatus.counts.ai.completed} of ${distributedStatus.counts.ai.total} targets complete; ${distributedStatus.counts.ai.running} running.`
@@ -456,9 +453,11 @@ function App() {
           ? analysisCancelled
             ? 'Stopped waiting for the analysis response. Server processing may continue.'
             : 'An accessibility analysis request is in progress.'
-          : activeFilename
-            ? `Analysis complete for ${activeFilename}. ${activeFindingsCount} findings reported.`
-            : `${selection.info.name} is ready for analysis.`
+          : report
+            ? `Analysis complete for ${report.filename}. ${report.summary.total} IBM findings reported.`
+            : sourceReport
+              ? `Analysis complete for ${sourceReport.filename}. AI contextual review summary is available.`
+              : `${selection.info.name} is ready for analysis.`
         : selection.status === 'error'
           ? selection.message
           : analysisError ?? ''
