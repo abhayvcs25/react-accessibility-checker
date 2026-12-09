@@ -84,6 +84,8 @@ export interface AdvisoryJobOutcome {
   inputTokens?: number | null;
   outputTokens?: number | null;
   tokenUsageSource?: 'provider' | 'estimated' | 'unknown';
+  attemptCount?: number;
+  attemptedModelIds?: string[];
   normalizedResult: JsonValue | null;
   evidence: readonly { id: string; text?: string }[];
 }
@@ -256,6 +258,12 @@ function toJobReport(
     inputTokens: safeTokenCount(outcome.inputTokens),
     outputTokens: safeTokenCount(outcome.outputTokens),
     tokenUsageSource: outcome.tokenUsageSource ?? 'unknown',
+    ...(outcome.attemptCount !== undefined
+      ? { attemptCount: outcome.attemptCount }
+      : {}),
+    ...(outcome.attemptedModelIds
+      ? { attemptedModelIds: outcome.attemptedModelIds }
+      : {}),
   };
 }
 

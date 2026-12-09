@@ -51,6 +51,8 @@ export interface SourceAnalyzeResponse {
     assessableFromSingleFile: boolean;
     applicableTargetCount: number;
     scheduledUnitCount: number;
+    withheldTargetCount: number;
+    withheldReasons: string[];
     unavailablePrerequisites: string[];
   }>;
   /** Multi-model advisory results (same pipeline as HTML analysis). */
@@ -158,18 +160,33 @@ router.post(
       }
 
       // 6. Build rule coverage from policy map
-      const ruleCoverage = Object.values(SOURCE_RULE_POLICIES).map((policy) => ({
-        ruleId: policy.ruleId,
-        evidenceAvailability: policy.evidenceAvailability,
-        assessableFromSingleFile: policy.assessableFromSingleFile,
-        applicableTargetCount: snapshot.targets.filter((target) =>
+      const ruleCoverage = Object.values(SOURCE_RULE_POLICIES).map((policy) => {
+        const applicableTargetCount = snapshot.targets.filter((target) =>
           getRulesForTargetKind(target.kind).includes(policy.ruleId),
-        ).length,
-        scheduledUnitCount: adapterResult.status === 'ready' || adapterResult.status === 'partial'
-          ? adapterResult.input.units.filter((unit) => unit.ruleId === policy.ruleId).length
-          : 0,
-        unavailablePrerequisites: policy.unavailablePrerequisites,
-      }));
+        ).length;
+        const units = adapterResult.status === 'ready' || adapterResult.status === 'partial'
+          ? adapterResult.input.units
+          : [];
+        const withheldEntries = units.flatMap((unit) =>
+          unit.ruleEligibility?.filter((entry) =>
+            entry.ruleId === policy.ruleId && entry.status === 'skipped',
+          ) ?? [],
+        );
+        return {
+          ruleId: policy.ruleId,
+          evidenceAvailability: policy.evidenceAvailability,
+          assessableFromSingleFile: policy.assessableFromSingleFile,
+          applicableTargetCount,
+          scheduledUnitCount: units.filter((unit) =>
+            unit.rules?.includes(policy.ruleId) || unit.ruleId === policy.ruleId,
+          ).length,
+          withheldTargetCount: withheldEntries.length,
+          withheldReasons: [...new Set(
+            withheldEntries.flatMap((entry) => entry.reason ? [entry.reason] : []),
+          )],
+          unavailablePrerequisites: policy.unavailablePrerequisites,
+        };
+      });
 
       const response: SourceAnalyzeResponse = {
         filename,

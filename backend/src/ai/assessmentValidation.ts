@@ -29,6 +29,42 @@ export class AssessmentValidationError extends Error {
   }
 }
 
+export function extractJsonObjectText(text: string): string {
+  const cleaned = text
+    .replace(/<think\b[^>]*>[\s\S]*?(?:<\/think\s*>|$)/gi, '')
+    .replace(/^\s*```(?:json)?\s*$/gim, '')
+    .replace(/^\s*~~~(?:json)?\s*$/gim, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  if (start < 0) return cleaned;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < cleaned.length; index += 1) {
+    const character = cleaned[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === '\\') {
+        escaped = true;
+      } else if (character === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (character === '"') {
+      inString = true;
+    } else if (character === '{') {
+      depth += 1;
+    } else if (character === '}') {
+      depth -= 1;
+      if (depth === 0) return cleaned.slice(start, index + 1);
+    }
+  }
+  return cleaned;
+}
+
 export interface AssessmentValidationContext {
   targetId: string;
   providerId: string;
@@ -38,7 +74,7 @@ export interface AssessmentValidationContext {
   allowedEvidenceRefIds: ReadonlySet<string>;
 }
 
-const SUPPORTED_SCHEMA_VERSIONS = new Set(['schema-v1']);
+const SUPPORTED_SCHEMA_VERSIONS = new Set(['schema-v1', 'schema-v2']);
 const ALLOWED_FIELDS = new Set([
   'targetId',
   'ruleId',
@@ -54,6 +90,24 @@ const ALLOWED_STATUSES = new Set([
   'no_issue_detected',
   'insufficient_context',
 ]);
+const ALLOWED_MULTI_RULE_RESULTS = new Set([
+  'violation',
+  'pass',
+  'incomplete',
+]);
+const MULTI_RULE_RAW_FIELDS = new Set([
+  'targetId',
+  'ruleId',
+  'result',
+  'message',
+  'reason',
+  'evidenceRefs',
+]);
+const MULTI_RULE_RESULT_STATUS: Record<string, string> = {
+  violation: 'potential_issue',
+  pass: 'no_issue_detected',
+  incomplete: 'insufficient_context',
+};
 const REQUIRED_EXPLANATION_PREFIX: Record<string, string> = {
   potential_issue: 'Violation:',
   no_issue_detected: 'Not violation:',
@@ -120,7 +174,7 @@ export function parseAssessmentResponse(text: string): unknown {
     );
   }
   try {
-    return JSON.parse(text) as unknown;
+    return JSON.parse(extractJsonObjectText(text)) as unknown;
   } catch (error) {
     if (!(error instanceof SyntaxError)) {
       throw error;
@@ -136,6 +190,9 @@ export function validateAssessment(
   value: unknown,
   context: AssessmentValidationContext,
 ): JsonValue {
+  if (context.schemaVersion === 'schema-v2') {
+    return validateMultiRuleAssessment(value, context);
+  }
   if (!SUPPORTED_SCHEMA_VERSIONS.has(context.schemaVersion)) {
     throw new AssessmentValidationError(
       'unsupported_schema',
@@ -214,6 +271,129 @@ export function validateAssessment(
     throw new AssessmentValidationError(
       'output_too_large',
       'The normalized assessment exceeds the configured size limit.',
+    );
+  }
+  return normalized;
+}
+
+export interface MultiRuleAssessmentValidationContext extends AssessmentValidationContext {
+  allowedRuleIds: ReadonlySet<string>;
+}
+
+export function validateMultiRuleAssessment(
+  value: unknown,
+  context: MultiRuleAssessmentValidationContext,
+): JsonValue {
+  if (context.schemaVersion !== 'schema-v2') {
+    throw new AssessmentValidationError(
+      'unsupported_schema',
+      'The multi-rule assessment schema version is not supported.',
+    );
+  }
+  if (!isRecord(value)) {
+    failSchema('The multi-rule assessment response has missing or unsupported fields.');
+  }
+  const rootKeys = Object.keys(value);
+  if (
+    rootKeys.some((key) => key !== 'results') ||
+    !Array.isArray(value.results) ||
+    value.results.length === 0
+  ) {
+    failSchema('The multi-rule assessment response has missing or unsupported fields.');
+  }
+
+  const submittedRuleIds = new Set<string>();
+  const normalizedResults: Record<string, unknown>[] = [];
+  for (const result of value.results) {
+    if (!isRecord(result)) {
+      failSchema('Every multi-rule result must be a JSON object.');
+    }
+    const keys = Object.keys(result);
+    if (
+      keys.some((key) => !MULTI_RULE_RAW_FIELDS.has(key)) ||
+      !['targetId', 'ruleId', 'result'].every((key) => Object.hasOwn(result, key))
+    ) {
+      failSchema('A multi-rule result has missing or unsupported fields.');
+    }
+    if (
+      typeof result.ruleId !== 'string' ||
+      typeof result.targetId !== 'string' ||
+      typeof result.result !== 'string' ||
+      !ALLOWED_MULTI_RULE_RESULTS.has(result.result) ||
+      (result.message !== undefined && typeof result.message !== 'string') ||
+      (result.reason !== undefined && typeof result.reason !== 'string') ||
+      (result.evidenceRefs !== undefined &&
+        (!Array.isArray(result.evidenceRefs) ||
+          !result.evidenceRefs.every((reference) => typeof reference === 'string')))
+    ) {
+      failSchema('A multi-rule result contains fields of the wrong type.');
+    }
+    const message = typeof result.message === 'string'
+      ? result.message.trim().slice(0, 280)
+      : '';
+    const reason = typeof result.reason === 'string'
+      ? result.reason.trim().slice(0, 280)
+      : '';
+    if (submittedRuleIds.has(result.ruleId)) {
+      failSemantic('Duplicate rules are not allowed in a multi-rule assessment.');
+    }
+    submittedRuleIds.add(result.ruleId);
+    const evidenceRefs = (result.evidenceRefs ?? []) as string[];
+    if (
+      !context.allowedRuleIds.has(result.ruleId) ||
+      result.targetId !== context.targetId ||
+      new Set(evidenceRefs).size !== evidenceRefs.length ||
+      evidenceRefs.some((reference) => !context.allowedEvidenceRefIds.has(reference))
+    ) {
+      failSemantic('A multi-rule result does not match the dispatched contract.');
+    }
+
+    let status = MULTI_RULE_RESULT_STATUS[result.result];
+    let detail = (message || reason).replace(
+      /^(?:Violation|Not violation|Insufficient context):\s*/i,
+      '',
+    ).trim();
+    let normalizedEvidenceRefs = evidenceRefs;
+    if (
+      status !== 'insufficient_context' &&
+      (!detail || normalizedEvidenceRefs.length === 0)
+    ) {
+      status = 'insufficient_context';
+      detail = 'The response did not include both a concise rationale and supporting evidence references.';
+      normalizedEvidenceRefs = [];
+    }
+    if (!detail) {
+      detail = 'The supplied context does not support a reliable determination.';
+    }
+    const explanation = `${REQUIRED_EXPLANATION_PREFIX[status]} ${detail}`;
+    if (explanation.length > MAX_ASSESSMENT_EXPLANATION_LENGTH) {
+      failSchema('A normalized multi-rule explanation exceeds the configured limit.');
+    }
+    normalizedResults.push({
+      targetId: context.targetId,
+      ruleId: result.ruleId,
+      status,
+      explanation,
+      evidenceRefs: normalizedEvidenceRefs,
+      providerId: context.providerId,
+      modelId: context.modelId,
+    });
+  }
+  if (submittedRuleIds.size !== context.allowedRuleIds.size ||
+      [...context.allowedRuleIds].some((ruleId) => !submittedRuleIds.has(ruleId))) {
+    failSemantic('The multi-rule assessment must contain every eligible rule exactly once.');
+  }
+
+  const normalized = canonicalize({
+    targetId: context.targetId,
+    providerId: context.providerId,
+    modelId: context.modelId,
+    results: normalizedResults,
+  });
+  if (Buffer.byteLength(JSON.stringify(normalized), 'utf8') > MAX_ASSESSMENT_RESPONSE_BYTES) {
+    throw new AssessmentValidationError(
+      'output_too_large',
+      'The normalized multi-rule assessment exceeds the configured size limit.',
     );
   }
   return normalized;

@@ -6,8 +6,8 @@
  * call to runContextualAssessmentJobs.
  *
  * Constraints:
- * - Enforces MAX_PROJECT_SCHEDULED_UNITS = 20 per request; excess eligible
- *   units are marked not_assessed with reason 'request-budget'.
+ * - Enforces a 20 eligible target-job cap per request; excess eligible rules
+ *   are marked not_assessed with reason 'request-budget'.
  * - Never copies raw file source or file-level comments into unit evidence.
  * - Uses projectId (`proj:{snapshotId}:{relativePath}:{line}:{col}:{kind}`).
  * - Attaches IBM issue IDs only when sourceLocation matches target file/line.
@@ -100,6 +100,38 @@ function findRelatedIbmIssueIds(
   return ids;
 }
 
+function getProjectRuleWithheldReason(
+  ruleId: SourceRuleId,
+  target: ProjectIndexTarget,
+): string | undefined {
+  const policy = PROJECT_RULE_POLICIES[ruleId];
+  if (!policy.assessableFromProject) {
+    return policy.unavailablePrerequisites[0] ??
+      'Not assessable from static project source.';
+  }
+  if (ruleId === 'FORM-PLACEHOLDER-ONLY' && target.kind === 'form-control') {
+    const control = target as ReactFormControlTarget;
+    if (control.placeholder.status !== 'present') {
+      return 'No placeholder attribute on target.';
+    }
+  }
+  if (ruleId === 'IMG-ALT-REDUNDANCY' && target.kind === 'image') {
+    const image = target as ReactImageTarget;
+    if (image.alt.status !== 'present' || !image.alt.value.trim()) {
+      return 'No non-empty literal alt text on image.';
+    }
+  }
+  if (ruleId === 'BUTTON-ACTION-CONSISTENCY' && target.kind === 'button' &&
+      target.buttonType.status !== 'present') {
+    return 'No explicit static action/type evidence; equivalence not proven.';
+  }
+  if (ruleId === 'LINK-SIMILAR-CHOICES' && target.kind === 'link' &&
+      target.href.status !== 'present') {
+    return 'No literal href attribute for link comparison.';
+  }
+  return undefined;
+}
+
 export function adaptReactProjectIndex(
   index: ProjectIndex,
   ibmArtifacts: ProjectIbmArtifact[],
@@ -132,6 +164,7 @@ export function adaptReactProjectIndex(
   }
 
   let budgetNotAssessedCount = 0;
+  let scheduledTargetCount = 0;
 
   for (const [file, fileTargets] of targetsByFile.entries()) {
     const snapshot = makeSyntheticSnapshot(index, file, fileTargets);
@@ -150,92 +183,76 @@ export function adaptReactProjectIndex(
         ae.relationships.map((r) => ({ ...r, focalTargetId: target.projectId })),
       );
       const relatedIbmIds = findRelatedIbmIssueIds(target, ibmArtifacts);
-
+      const eligibilityByRule = new Map<SourceRuleId, string | undefined>();
       for (const ruleId of applicableRules) {
-        const policy = PROJECT_RULE_POLICIES[ruleId];
-
-        if (!policy.assessableFromProject) {
-          addNotAssessed(
-            ruleId,
-            policy.unavailablePrerequisites[0] ?? 'Not assessable from static project source',
-          );
-          continue;
-        }
-
-        // Per-target static evidence eligibility checks
-        if (ruleId === 'FORM-PLACEHOLDER-ONLY' && target.kind === 'form-control') {
-          const ctrl = target as ReactFormControlTarget;
-          if (ctrl.placeholder.status !== 'present') {
-            addNotAssessed(ruleId, 'No placeholder attribute on target');
-            continue;
-          }
-        }
-        if (ruleId === 'IMG-ALT-REDUNDANCY' && target.kind === 'image') {
-          const img = target as ReactImageTarget;
-          if (img.alt.status !== 'present' || !img.alt.value.trim()) {
-            addNotAssessed(ruleId, 'No non-empty literal alt text on image');
-            continue;
-          }
-        }
-        if (ruleId === 'BUTTON-ACTION-CONSISTENCY' && target.kind === 'button') {
-          const btn = target;
-          if (btn.buttonType.status !== 'present') {
-            addNotAssessed(ruleId, 'No explicit static action/type evidence; equivalence not proven');
-            continue;
-          }
-        }
-        if (ruleId === 'LINK-SIMILAR-CHOICES' && target.kind === 'link') {
-          if (target.href.status !== 'present') {
-            addNotAssessed(ruleId, 'No literal href attribute for link comparison');
-            continue;
-          }
-        }
-
-        if (units.length >= maxUnits) {
+        eligibilityByRule.set(ruleId, getProjectRuleWithheldReason(ruleId, target));
+      }
+      const eligibleBeforeBudget = applicableRules.filter(
+        (ruleId) => eligibilityByRule.get(ruleId) === undefined,
+      );
+      if (eligibleBeforeBudget.length > 0 && scheduledTargetCount >= maxUnits) {
+        for (const ruleId of eligibleBeforeBudget) {
+          eligibilityByRule.set(ruleId, 'request-budget');
           budgetNotAssessedCount++;
-          addNotAssessed(ruleId, 'request-budget');
-          continue;
         }
+      } else if (eligibleBeforeBudget.length > 0) {
+        scheduledTargetCount++;
+      }
+      for (const ruleId of applicableRules) {
+        const reason = eligibilityByRule.get(ruleId);
+        if (reason !== undefined) addNotAssessed(ruleId, reason);
+      }
+      const eligibleRules = applicableRules.filter(
+        (ruleId) => eligibilityByRule.get(ruleId) === undefined,
+      );
+      const ruleEligibility = applicableRules.map((ruleId) => {
+        const reason = eligibilityByRule.get(ruleId);
+        return reason === undefined
+          ? { ruleId, status: 'eligible' as const }
+          : { ruleId, status: 'skipped' as const, reason };
+      });
 
-        const unitCompleteness: AdapterUnitCompleteness =
-          omittedCount > 0
-            ? {
-                status: 'partial',
-                truncations: ['associated-evidence-count', 'relationship-omitted'],
-                omittedEvidenceCount: omittedCount,
-              }
-            : { status: 'complete', truncations: [] };
-
-        const baseSourceEvidence = getSourceEvidence(target, omittedCount);
-        const sourceEvidenceWithIbm =
-          relatedIbmIds.length > 0
-            ? {
-                ...baseSourceEvidence,
-                relatedIbmIssues: relatedIbmIds,
-                relatedIbmNote:
-                  'IBM Equal Access issue is a separate rules-based checker result, not proof of the contextual rule.',
-              }
-            : baseSourceEvidence;
-
-        units.push({
-          focal: focalTarget,
-          associatedEvidence,
-          relationships,
-          completeness: unitCompleteness,
-          ruleId,
-          sourceLanguage: language,
-          sourceEvidence: sourceEvidenceWithIbm,
-          sourceLocation: {
-            file: target.loc.file,
-            startLine: target.loc.startLine,
-            startColumn: target.loc.startColumn,
-            endLine: target.loc.endLine,
-            endColumn: target.loc.endColumn,
-          },
-          snippet: target.sourceExcerpt,
-        });
+      for (const ruleId of eligibleRules) {
         scheduledCounts.set(ruleId, (scheduledCounts.get(ruleId) ?? 0) + 1);
       }
+
+      const unitCompleteness: AdapterUnitCompleteness =
+        omittedCount > 0
+          ? {
+              status: 'partial',
+              truncations: ['associated-evidence-count', 'relationship-omitted'],
+              omittedEvidenceCount: omittedCount,
+            }
+          : { status: 'complete', truncations: [] };
+      const baseSourceEvidence = getSourceEvidence(target, omittedCount);
+      const sourceEvidenceWithIbm =
+        relatedIbmIds.length > 0
+          ? {
+              ...baseSourceEvidence,
+              relatedIbmIssues: relatedIbmIds,
+              relatedIbmNote:
+                'IBM Equal Access issue is a separate rules-based checker result, not proof of the contextual rule.',
+            }
+          : baseSourceEvidence;
+
+      units.push({
+        focal: focalTarget,
+        associatedEvidence,
+        relationships,
+        completeness: unitCompleteness,
+        rules: eligibleRules,
+        ruleEligibility,
+        sourceLanguage: language,
+        sourceEvidence: sourceEvidenceWithIbm,
+        sourceLocation: {
+          file: target.loc.file,
+          startLine: target.loc.startLine,
+          startColumn: target.loc.startColumn,
+          endLine: target.loc.endLine,
+          endColumn: target.loc.endColumn,
+        },
+        snippet: target.sourceExcerpt,
+      });
     }
   }
 
@@ -326,7 +343,7 @@ export function adaptReactProjectIndex(
     candidateGroups,
     budget: {
       maxUnits,
-      scheduledCount: units.length,
+      scheduledCount: scheduledTargetCount,
       notAssessedCount: budgetNotAssessedCount,
     },
   };

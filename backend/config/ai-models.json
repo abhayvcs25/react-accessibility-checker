@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-24",
+  "updated": "2026-12-05",
   "providers": {
     "groq": {
       "id": "groq",
@@ -60,6 +60,156 @@
         "freeNeuronsConsumedAtVerification": 0,
         "verificationDate": "2026-11-10"
       }
+    },
+    "blockrun": {
+      "id": "blockrun",
+      "credentialEnv": ["BLOCKRUN_API_KEY"],
+      "endpoint": "https://api.blockrun.ai/v1/chat/completions",
+      "endpointKind": "openai-compatible",
+      "publishedLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null,
+        "scope": "account-specific-limits-unverified"
+      },
+      "accountVerification": {
+        "status": "verified",
+        "source": "operator_reported_runtime_test_and_provider_catalog",
+        "plan": "catalog_free_models",
+        "allowedModelIds": [
+          "nvidia/nemotron-3.5-bolt",
+          "nvidia/nemotron-3-ultra-550b",
+          "nvidia/nemotron-3-super-120b"
+        ],
+        "verificationDate": "2026-12-03",
+        "billingNote": "Model token pricing is listed as free; account-specific request fees and limits are not configured here."
+      }
+    },
+    "nvidia-nim": {
+      "id": "nvidia-nim",
+      "credentialEnv": ["NVIDIA_API_KEY"],
+      "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
+      "endpointKind": "openai-compatible",
+      "publishedLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null,
+        "scope": "free-trial-account-limits-unverified"
+      },
+      "accountVerification": {
+        "status": "verified",
+        "source": "operator_reported_runtime_test_and_nvidia_model_catalog",
+        "plan": "free_trial_rate_limited",
+        "allowedModelIds": [
+          "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "nvidia/nemotron-3.5-bolt-e4b",
+          "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        ],
+        "verificationDate": "2026-12-03",
+        "billingNote": "Free-trial access and rate limits are account-specific; account-level cost and quota limits are not configured.",
+        "routingNote": "The super-vl model returned private/nvidia/nemotron-3.5-super-120b-a12b in response metadata and is blocked for exact-routing mismatch."
+      }
+    },
+    "cohere": {
+      "id": "cohere",
+      "credentialEnv": ["COHERE_API_KEY"],
+      "endpoint": "https://api.cohere.com/v2/chat",
+      "endpointKind": "native-cohere-v2",
+      "publishedLimits": {
+        "requestsPerMinutePerModel": 20,
+        "requestsPerMonthForTrialKeys": 1000,
+        "scope": "trial-key-limits; production-key-type-unverified"
+      },
+      "accountVerification": {
+        "status": "verified",
+        "source": "operator_reported_runtime_test_and_cohere_documentation",
+        "plan": "trial_or_production_key_unverified",
+        "allowedModelIds": [
+          "command-a-plus-05-2026",
+          "command-a-03-2025",
+          "command-r-plus-08-2024"
+        ],
+        "verificationDate": "2026-12-03",
+        "billingNote": "Cohere trial keys are free and rate-limited; production keys are pay-as-you-go. The configured key type is not verified."
+      }
+    },
+    "openrouter": {
+      "id": "openrouter",
+      "credentialEnv": ["OPENROUTER_API_KEY"],
+      "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+      "endpointKind": "openai-compatible",
+      "publishedLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null,
+        "scope": "free-model-and-account-specific-limits-unverified"
+      },
+      "accountVerification": {
+        "status": "verified",
+        "source": "operator_reported_runtime_test_and_openrouter_model_catalog",
+        "plan": "free_models",
+        "allowedModelIds": [
+          "nvidia/nemotron-3.5-lightning:free",
+          "nvidia/nemotron-3.5-super-vl:free",
+          "baidu/ernie-5.5-flash-preview:free"
+        ],
+        "verificationDate": "2026-12-05",
+        "billingNote": "OpenRouter reports zero token prices for these model IDs. Account-level free-tier limits are not configured."
+      }
+    },
+    "sea-lion": {
+      "id": "sea-lion",
+      "credentialEnv": ["SEA_LION_API_KEY"],
+      "endpoint": "https://api.sea-lion.ai/v1/chat/completions",
+      "endpointKind": "openai-compatible",
+      "publishedLimits": {
+        "requestsPerMinute": 10,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null,
+        "scope": "operator-reported-free-poc-limit"
+      },
+      "accountVerification": {
+        "status": "verified",
+        "source": "operator_reported_runtime_test_and_ai_singapore_model_catalog",
+        "plan": "free_poc_trial",
+        "allowedModelIds": [
+          "aisingapore/Qwen-SEA-LION-v4-32B-IT",
+          "aisingapore/Gemma-SEA-LION-v4-27B-IT"
+        ],
+        "verificationDate": "2026-12-05",
+        "billingNote": "The operator reports a free POC key and 10 requests/minute. Account-level daily quotas and production terms are not configured."
+      }
+    },
+    "dream-prompting": {
+      "id": "dream-prompting",
+      "credentialEnv": ["DREAMPROMPTING_API_KEY"],
+      "endpoint": "https://dreamprompting.com/api/v1/chat/completions",
+      "endpointKind": "openai-compatible",
+      "publishedLimits": {
+        "requestsPerMinute": 100,
+        "requestsPerDay": 5000,
+        "tokensPerDay": 500000,
+        "maxInputTokens": 32000,
+        "maxOutputTokens": 8192,
+        "scope": "per-ip-burst-and-per-account-rolling-24-hour-quotas"
+      },
+      "accountVerification": {
+        "status": "verified",
+        "source": "operator_reported_runtime_test_and_dreamprompting_documentation",
+        "plan": "free_account",
+        "allowedModelIds": [
+          "groq/qwen/qwen3.6-27b",
+          "google/gemini-3.1-flash-lite",
+          "mistral/mistral-small-latest"
+        ],
+        "verificationDate": "2026-12-05",
+        "billingNote": "DreamPrompting documents free API keys and shared rolling 24-hour account quotas. Bring-your-own-provider keys may be billed separately and are not included in the free quota.",
+        "routingNote": "Requests disable gateway failover and validate the returned model, provider, and X-Served-By header against the requested route."
+      }
     }
   },
   "models": {
@@ -71,8 +221,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131072,
       "maxInputTokens": null,
       "maxOutputTokens": 65536,
@@ -119,8 +269,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131072,
       "maxInputTokens": null,
       "maxOutputTokens": 65536,
@@ -167,8 +317,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131072,
       "maxInputTokens": null,
       "maxOutputTokens": 16384,
@@ -215,8 +365,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131072,
       "maxInputTokens": null,
       "maxOutputTokens": 4096,
@@ -263,8 +413,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 131000,
       "maxInputTokens": null,
       "maxOutputTokens": 8192,
@@ -311,8 +461,8 @@
       "accountVerificationStatus": "verified",
       "runtimeVerificationStatus": "partially_verified",
       "accountEligibility": "zero_cost_eligible",
-      "eligibility": "eligible",
-      "operatorEnabled": true,
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
       "contextTokens": 256000,
       "maxInputTokens": null,
       "maxOutputTokens": 8192,
@@ -344,6 +494,822 @@
       "requiredStructuredOutput": "strict_json_schema",
       "structuredOutput": "strict_json_schema",
       "eligibilityReason": "Operator-approved for live assessment evaluation based on reported Workers Free/no-paid-path account status and a successful strict-schema extraction; accessibility assessment accuracy remains unverified.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3.5-bolt": {
+      "providerId": "blockrun",
+      "modelId": "nvidia/nemotron-3.5-bolt",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 131072,
+      "maxInputTokens": null,
+      "maxOutputTokens": 16384,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3-ultra-550b": {
+      "providerId": "blockrun",
+      "modelId": "nvidia/nemotron-3-ultra-550b",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 1000000,
+      "maxInputTokens": null,
+      "maxOutputTokens": 16384,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3-super-120b": {
+      "providerId": "blockrun",
+      "modelId": "nvidia/nemotron-3-super-120b",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 131072,
+      "maxInputTokens": null,
+      "maxOutputTokens": 16384,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and strict JSON Schema output; BlockRun lists this model as free, but account-level request fees and quotas are unverified, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3.5-lightning-30b-a3b": {
+      "providerId": "nvidia-nim",
+      "modelId": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": null,
+      "maxInputTokens": null,
+      "maxOutputTokens": null,
+      "outputLimitEvidence": "unconfirmed",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "provisional"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "provisional",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "provisional",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing, connectivity, generation, and strict-schema support. Account billing and quotas plus model context/output limits are unverified, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3.5-bolt-e4b": {
+      "providerId": "nvidia-nim",
+      "modelId": "nvidia/nemotron-3.5-bolt-e4b",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": null,
+      "maxInputTokens": null,
+      "maxOutputTokens": null,
+      "outputLimitEvidence": "unconfirmed",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "provisional"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "provisional",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "provisional",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing, connectivity, generation, and strict-schema support. Account billing and quotas plus model context/output limits are unverified, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": {
+      "providerId": "nvidia-nim",
+      "modelId": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "verificationStatus": "partially_verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "partially_verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": null,
+      "maxInputTokens": null,
+      "maxOutputTokens": null,
+      "outputLimitEvidence": "unconfirmed",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "provisional"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "provisional",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "provisional",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Blocked: NVIDIA returned private/nvidia/nemotron-3.5-super-120b-a12b in provider response metadata instead of the assigned model ID. Billing, quotas, and context/output limits are also unverified.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "command-a-plus-05-2026": {
+      "providerId": "cohere",
+      "modelId": "command-a-plus-05-2026",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 131072,
+      "maxInputTokens": null,
+      "maxOutputTokens": 65536,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "documented",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "documented",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": 20,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "command-a-03-2025": {
+      "providerId": "cohere",
+      "modelId": "command-a-03-2025",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 262144,
+      "maxInputTokens": null,
+      "maxOutputTokens": 8192,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "documented",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "documented",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": 20,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "command-r-plus-08-2024": {
+      "providerId": "cohere",
+      "modelId": "command-r-plus-08-2024",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-03",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 131072,
+      "maxInputTokens": null,
+      "maxOutputTokens": 4096,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "documented",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "documented",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator verified exact routing, connectivity, response generation, and JSON Schema output. The configured Cohere key type is unknown; trial keys are free while production keys are billed, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": 20,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3.5-lightning:free": {
+      "providerId": "openrouter",
+      "modelId": "nvidia/nemotron-3.5-lightning:free",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-05",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 1000000,
+      "maxInputTokens": null,
+      "maxOutputTokens": 65536,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing and strict-schema runtime verification. OpenRouter currently does not list response_format among this endpoint's supported parameters, and account-level free-tier limits are unverified; scheduling remains disabled pending reconciliation.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "nvidia/nemotron-3.5-super-vl:free": {
+      "providerId": "openrouter",
+      "modelId": "nvidia/nemotron-3.5-super-vl:free",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-05",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 1000000,
+      "maxInputTokens": 868928,
+      "maxOutputTokens": 131072,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "documented",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "documented",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing and strict-schema runtime verification. The OpenRouter endpoint reports zero token price, but account-level free-tier limits are unknown; scheduling remains disabled pending account confirmation.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "baidu/ernie-5.5-flash-preview:free": {
+      "providerId": "openrouter",
+      "modelId": "baidu/ernie-5.5-flash-preview:free",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-05",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 1024000,
+      "maxInputTokens": null,
+      "maxOutputTokens": 921600,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": 0,
+        "outputUsdPerMillionTokens": 0,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "documented",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "documented",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing and strict-schema runtime verification. OpenRouter reports zero token price, but account-level free-tier limits are unknown; scheduling remains disabled pending account confirmation.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "aisingapore/Qwen-SEA-LION-v4-32B-IT": {
+      "providerId": "sea-lion",
+      "modelId": "aisingapore/Qwen-SEA-LION-v4-32B-IT",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-05",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 131072,
+      "maxInputTokens": null,
+      "maxOutputTokens": null,
+      "outputLimitEvidence": "unconfirmed",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing and strict-schema runtime verification and a free POC key limited to 10 requests/minute. The API key's account quota and model output-token limit are not documented here, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": 10,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "aisingapore/Gemma-SEA-LION-v4-27B-IT": {
+      "providerId": "sea-lion",
+      "modelId": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-05",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 131072,
+      "maxInputTokens": null,
+      "maxOutputTokens": null,
+      "outputLimitEvidence": "unconfirmed",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "documented"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "documented",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "documented",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing and strict-schema runtime verification and a free POC key limited to 10 requests/minute. The API key's account quota and model output-token limit are not documented here, so scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": 10,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "groq/qwen/qwen3.6-27b": {
+      "providerId": "dream-prompting",
+      "modelId": "groq/qwen/qwen3.6-27b",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-05",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 40192,
+      "maxInputTokens": 32000,
+      "maxOutputTokens": 8192,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "provisional"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "provisional",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "provisional",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing and strict-schema runtime verification. DreamPrompting documents the free quota and request caps, but the configured key has not been verified as a free-tier rather than BYOK key, and strict JSON Schema support is not documented; scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "google/gemini-3.1-flash-lite": {
+      "providerId": "dream-prompting",
+      "modelId": "google/gemini-3.1-flash-lite",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-05",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 40192,
+      "maxInputTokens": 32000,
+      "maxOutputTokens": 8192,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "provisional"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "provisional",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "provisional",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing and strict-schema runtime verification. DreamPrompting documents the free quota and request caps, but the configured key has not been verified as a free-tier rather than BYOK key, and strict JSON Schema support is not documented; scheduling remains disabled.",
+      "accountLimits": {
+        "requestsPerMinute": null,
+        "requestsPerDay": null,
+        "tokensPerMinute": null,
+        "tokensPerDay": null
+      }
+    },
+    "mistral/mistral-small-latest": {
+      "providerId": "dream-prompting",
+      "modelId": "mistral/mistral-small-latest",
+      "verificationStatus": "verified",
+      "verificationDate": "2026-12-05",
+      "accountVerificationStatus": "verified",
+      "runtimeVerificationStatus": "verified",
+      "accountEligibility": "unknown",
+      "eligibility": "blocked_unverified",
+      "operatorEnabled": false,
+      "contextTokens": 40192,
+      "maxInputTokens": 32000,
+      "maxOutputTokens": 8192,
+      "outputLimitEvidence": "provider_documented",
+      "applicationMaxOutputTokens": 2048,
+      "publishedPricing": {
+        "inputUsdPerMillionTokens": null,
+        "outputUsdPerMillionTokens": null,
+        "inputNeuronsPerMillionTokens": null,
+        "outputNeuronsPerMillionTokens": null
+      },
+      "documentedCapabilities": {
+        "apiParameters": {
+          "maxTokens": "documented",
+          "maxCompletionTokens": "unconfirmed",
+          "responseFormat": "provisional"
+        },
+        "jsonMode": "unconfirmed",
+        "jsonSchemaParameter": "provisional",
+        "jsonSchemaModelSupport": "provisional",
+        "strictJsonSchemaParameter": "provisional",
+        "strictJsonSchemaModelSupport": "provisional",
+        "functionCalling": "unconfirmed",
+        "reasoning": "unconfirmed",
+        "vision": "unconfirmed",
+        "batch": "unconfirmed",
+        "zeroDataRetention": "unconfirmed"
+      },
+      "requiredStructuredOutput": "strict_json_schema",
+      "structuredOutput": "strict_json_schema",
+      "eligibilityReason": "Operator reports exact routing and strict-schema runtime verification. DreamPrompting documents the free quota and request caps, but the configured key has not been verified as a free-tier rather than BYOK key, and strict JSON Schema support is not documented; scheduling remains disabled.",
       "accountLimits": {
         "requestsPerMinute": null,
         "requestsPerDay": null,

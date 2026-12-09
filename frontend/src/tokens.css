@@ -1,3 +1,4 @@
+/* Light theme (default) */
 :root {
   --design-color-background: #f6f3e8;
   --design-color-surface: #fffef9;
@@ -11,6 +12,9 @@
   --design-color-error: #8d1c24;
   --design-color-error-background: #f7e5df;
   --design-color-success: #315a25;
+  --design-color-success-background: #e7f5e9;
+  --design-color-warning: #b45d00;
+  --design-color-warning-background: #fdf0e5;
 
   --design-font-sans:
     Inter, "Helvetica Neue", Arial, ui-sans-serif, system-ui, sans-serif;
@@ -29,4 +33,24 @@
   --design-shadow-hard: 3px 3px 0 rgb(25 26 22 / 20%);
   --design-radius: 0;
   --design-content-width: 72rem;
+}
+
+/* Dark theme */
+[data-theme="dark"],
+.dark {
+  --design-color-background: #0d1117;
+  --design-color-surface: #161b22;
+  --design-color-surface-subtle: #21262d;
+  --design-color-ink: #c9d1d9;
+  --design-color-muted: #8b949e;
+  --design-color-accent: #8bfb5a;
+  --design-color-accent-hover: #7fe64d;
+  --design-color-border: #30363d;
+  --design-color-focus: #5146d8;
+  --design-color-error: #ff6b6b;
+  --design-color-error-background: #391515;
+  --design-color-success: #3fb950;
+  --design-color-success-background: #22482a;
+  --design-color-warning: #e3b341;
+  --design-color-warning-background: #352a0a;
 }

@@ -21,7 +21,6 @@ export function ModeSelector({
         <button
           key={value}
           type="button"
-          role="button"
           aria-pressed={mode === value}
           className={`mode-btn ${mode === value ? 'mode-btn-active' : ''}`}
           onClick={() => onModeChange(value)}

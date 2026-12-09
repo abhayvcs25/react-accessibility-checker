@@ -58,6 +58,7 @@ import type {
 import {
   getRulesForTargetKind,
   isRuleAssessableFromSingleFile,
+  SOURCE_RULE_POLICIES,
 } from './reactSourceRuleMap.js';
 
 // ---------------------------------------------------------------------------
@@ -644,15 +645,33 @@ export function adaptReactSourceSnapshot(
           }
         : { status: 'complete', truncations: [] };
 
-    for (const ruleId of applicableRules) {
-      if (!isRuleAssessableFromSingleFile(ruleId)) continue;
+    const ruleEligibility = applicableRules.map((ruleId) => {
+      if (!isRuleAssessableFromSingleFile(ruleId)) {
+        return {
+          ruleId,
+          status: 'skipped' as const,
+          reason: SOURCE_RULE_POLICIES[ruleId].unavailablePrerequisites.join('; '),
+        };
+      }
       if (ruleId === 'FORM-PLACEHOLDER-ONLY' && target.kind === 'form-control') {
         const ctrl = target as ReactFormControlTarget;
-        if (ctrl.placeholder.status !== 'present') continue;
+        if (ctrl.placeholder.status !== 'present') {
+          return {
+            ruleId,
+            status: 'skipped' as const,
+            reason: 'No placeholder attribute on target.',
+          };
+        }
       }
       if (ruleId === 'IMG-ALT-CLARITY' || ruleId === 'IMG-ALT-REDUNDANCY') {
         const img = target as ReactImageTarget;
-        if (img.alt.status !== 'present' || !img.alt.value.trim()) continue;
+        if (img.alt.status !== 'present' || !img.alt.value.trim()) {
+          return {
+            ruleId,
+            status: 'skipped' as const,
+            reason: 'No non-empty literal alt text on image.',
+          };
+        }
       }
       if (
         ruleId.startsWith('ARIA-') &&
@@ -660,30 +679,39 @@ export function adaptReactSourceSnapshot(
         target.ariaLabelledby.status === 'absent' &&
         target.role.status === 'absent'
       ) {
-        continue;
+        return {
+          ruleId,
+          status: 'skipped' as const,
+          reason: 'No aria-label, aria-labelledby, or role attribute on target.',
+        };
       }
 
-      units.push({
-        focal: focalTarget,
-        associatedEvidence,
-        relationships,
-        completeness: unitCompleteness,
-        ruleId,
-        sourceLanguage: language,
-        sourceEvidence: getSourceEvidence(
-          target,
-          omittedAssociatedEvidenceCount,
-        ),
-        sourceLocation: {
-          file: target.loc.file,
-          startLine: target.loc.startLine,
-          startColumn: target.loc.startColumn,
-          endLine: target.loc.endLine,
-          endColumn: target.loc.endColumn,
-        },
-        snippet: target.sourceExcerpt,
-      });
-    }
+      return { ruleId, status: 'eligible' as const };
+    });
+
+    units.push({
+      focal: focalTarget,
+      associatedEvidence,
+      relationships,
+      completeness: unitCompleteness,
+      rules: ruleEligibility
+        .filter((entry) => entry.status === 'eligible')
+        .map((entry) => entry.ruleId),
+      ruleEligibility,
+      sourceLanguage: language,
+      sourceEvidence: getSourceEvidence(
+        target,
+        omittedAssociatedEvidenceCount,
+      ),
+      sourceLocation: {
+        file: target.loc.file,
+        startLine: target.loc.startLine,
+        startColumn: target.loc.startColumn,
+        endLine: target.loc.endLine,
+        endColumn: target.loc.endColumn,
+      },
+      snippet: target.sourceExcerpt,
+    });
   }
 
   const docContext: DocumentContext = {

@@ -9,7 +9,16 @@ import { getAiUsageSummary, getUsageHistory } from '../ai/usage.js';
 const router = Router();
 
 router.get('/api/ai/readiness', (_req, res) => {
-  const providers = (['groq', 'cloudflare-workers-ai'] as const).map(
+  const providers = ([
+    'groq',
+    'cloudflare-workers-ai',
+    'blockrun',
+    'nvidia-nim',
+    'cohere',
+    'openrouter',
+    'sea-lion',
+    'dream-prompting',
+  ] as const).map(
     (providerId) => getProviderCredentialReadiness(providerId),
   );
   const models = Object.values(MODEL_CANDIDATES).map((candidate) => ({

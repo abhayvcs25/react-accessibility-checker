@@ -13,6 +13,12 @@ import {
   type ProviderRequest,
   type ProviderTokenUsage,
 } from './contracts.js';
+import { extractJsonObjectText } from './assessmentValidation.js';
+import {
+  formatEmptyCompletionMessage,
+  formatUpstreamHttpErrorMessage,
+  getSanitizedUpstreamErrorMessage,
+} from './providerErrorUtils.js';
 
 const CLOUDFLARE_SUPPORTED_MODEL_IDS = [
   '@cf/zai-org/glm-4.7-flash',
@@ -192,15 +198,20 @@ function parseCompletion(
     );
   }
   const text = choice.message.content ?? '';
-  if (text.trim().length === 0) {
+  const finishReason = choice.finish_reason;
+  if (text.trim().length === 0 && finishReason !== 'length') {
     throw requestError(
       'malformed_response',
-      'Cloudflare returned an empty completion.',
+      formatEmptyCompletionMessage(
+        'Cloudflare',
+        'cloudflare-workers-ai',
+        modelId,
+        finishReason,
+      ),
       { providerRequestId: responseRequestId },
     );
   }
 
-  const finishReason = choice.finish_reason;
   const resultId = safeProviderRequestId(value.result.id, apiToken);
   const providerRequestId =
     safeProviderRequestId(value.id, apiToken) ??
@@ -214,8 +225,9 @@ function parseCompletion(
     usage: parseUsage(value),
   };
   if (finishReason === 'stop') {
+    const jsonText = extractJsonObjectText(text);
     try {
-      JSON.parse(text);
+      JSON.parse(jsonText);
     } catch {
       throw requestError(
         'malformed_response',
@@ -223,7 +235,7 @@ function parseCompletion(
         { providerRequestId },
       );
     }
-    return { ...common, status: 'complete', text };
+    return { ...common, status: 'complete', text: jsonText };
   }
 
   const reason =
@@ -276,6 +288,7 @@ function classifyHttpError(
   code: string | null,
   responseRequestId: string | null,
   retryAfterMs: number | null,
+  upstreamMessage: string | null = null,
 ): ProviderRequestError {
   const errorOptions = {
     statusCode,
@@ -341,34 +354,34 @@ function classifyHttpError(
   if (statusCode === 429) {
     return requestError(
       'rate_limited',
-      'Cloudflare Workers AI rate limit was reached.',
+      formatUpstreamHttpErrorMessage('Cloudflare Workers AI rate limit was reached.', statusCode, upstreamMessage),
       { ...errorOptions, retryable: true, retryAfterMs },
     );
   }
   if (statusCode === 401 || statusCode === 403) {
     return requestError(
       'authentication',
-      'Cloudflare rejected the credentials or account permissions.',
+      formatUpstreamHttpErrorMessage('Cloudflare rejected the credentials or account permissions.', statusCode, upstreamMessage),
       errorOptions,
     );
   }
   if ([400, 404, 413, 422].includes(statusCode)) {
     return requestError(
       'invalid_request',
-      'Cloudflare Workers AI rejected the request.',
+      formatUpstreamHttpErrorMessage('Cloudflare Workers AI rejected the request.', statusCode, upstreamMessage),
       errorOptions,
     );
   }
   if (statusCode >= 500) {
     return requestError(
       'unavailable',
-      'Cloudflare Workers AI is temporarily unavailable.',
+      formatUpstreamHttpErrorMessage('Cloudflare Workers AI is temporarily unavailable.', statusCode, upstreamMessage),
       { ...errorOptions, retryable: true, retryAfterMs },
     );
   }
   return requestError(
     'unknown',
-    'Cloudflare Workers AI returned an unsuccessful response.',
+    formatUpstreamHttpErrorMessage('Cloudflare Workers AI returned an unsuccessful response.', statusCode, upstreamMessage),
     errorOptions,
   );
 }
@@ -533,6 +546,7 @@ export function createCloudflareProviderAdapter(
             error.code,
             providerRequestId,
             getRetryAfterMs(response.headers.get('retry-after')),
+            getSanitizedUpstreamErrorMessage(body, credentials.cloudflareApiToken),
           );
         }
         if (isRecord(body) && body.success === false) {
@@ -542,6 +556,7 @@ export function createCloudflareProviderAdapter(
             error.code,
             providerRequestId,
             getRetryAfterMs(response.headers.get('retry-after')),
+            getSanitizedUpstreamErrorMessage(body, credentials.cloudflareApiToken),
           );
         }
 

@@ -8,7 +8,6 @@ interface AnalysisReportProps {
 }
 
 const SUMMARY_ITEMS: { label: string; key: keyof AnalyzeResponse['summary'] }[] = [
-  { label: 'Total findings', key: 'total' },
   { label: 'Confirmed violations', key: 'violations' },
   { label: 'Potential violations', key: 'potentialViolations' },
   { label: 'Recommendations', key: 'recommendations' },
@@ -35,8 +34,12 @@ export function AnalysisReport({ report, advisoryReport }: AnalysisReportProps) 
         </p>
       </div>
 
-      <h3 className="results-section-title">IBM Equal Access summary</h3>
+      <h3 className="results-section-title">IBM Static Analysis Summary</h3>
       <dl className="summary-grid">
+        <div className="summary-item">
+          <dt>Input files scanned</dt>
+          <dd>1</dd>
+        </div>
         {SUMMARY_ITEMS.map(({ key, label }) => (
           <div className="summary-item" key={key}>
             <dt>{label}</dt>
@@ -44,6 +47,9 @@ export function AnalysisReport({ report, advisoryReport }: AnalysisReportProps) 
           </div>
         ))}
       </dl>
+      <p className="static-analysis-note">
+        Static rules report deterministic findings only; they do not represent AI advice or a passed-check count.
+      </p>
 
       <div className="findings-heading">
         <h3>IBM Equal Access findings</h3>

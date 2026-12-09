@@ -1,5 +1,12 @@
 import { useEffect, useState, type Ref } from 'react'
-import { type AdvisoryReport, type ProjectAnalyzeResponseParts, type ProjectIntakeResponse } from '../types'
+import {
+  type AdvisoryReport,
+  type ProjectAnalyzeResponseParts,
+  type ProjectIbmArtifact,
+  type ProjectIbmIssue,
+  type ProjectIbmReport,
+  type ProjectIntakeResponse,
+} from '../types'
 import { AdvisoryReport as AdvisoryReportView } from './AdvisoryReport'
 
 interface ProjectReportProps {
@@ -8,6 +15,18 @@ interface ProjectReportProps {
   isBusy: boolean
   hasValidationError: boolean
   headingRef: Ref<HTMLHeadingElement>
+  analysisId: string | null
+  aiRunRequested: boolean
+  eligibleTargetCount: number
+  onGenerateAiReport: () => void
+  fixPrompt: {
+    prompt: string
+    source: 'ai' | 'deterministic'
+    fallbackReason?: string
+  } | null
+  fixPromptError: string | null
+  isFixPromptLoading: boolean
+  onGetFixPrompt: () => void
 }
 
 type ProjectFileRow = {
@@ -20,15 +39,58 @@ function formatStatus(status: string): string {
   return status.replaceAll('_', ' ').replaceAll('-', ' ')
 }
 
-function formatSummary(summary: {
-  total: number
-  violations: number
-  potentialViolations: number
-  recommendations: number
-  potentialRecommendations: number
-  manual: number
-}): string {
-  return `Total ${summary.total}; violations ${summary.violations}; potential violations ${summary.potentialViolations}; recommendations ${summary.recommendations}; potential recommendations ${summary.potentialRecommendations}; manual ${summary.manual}.`
+const IBM_SUMMARY_ITEMS: {
+  label: string
+  key: keyof ProjectIbmReport['summary']
+}[] = [
+  { label: 'Confirmed violations', key: 'violations' },
+  { label: 'Potential violations', key: 'potentialViolations' },
+  { label: 'Recommendations', key: 'recommendations' },
+  { label: 'Potential recommendations', key: 'potentialRecommendations' },
+  { label: 'Manual review', key: 'manual' },
+]
+
+type LocatedIbmIssue = {
+  artifact: ProjectIbmArtifact
+  issue: ProjectIbmIssue
+}
+
+function getIbmImpactPriority(level: string): number {
+  const priority: Record<string, number> = {
+    violation: 0,
+    potentialviolation: 1,
+    recommendation: 2,
+    potentialrecommendation: 3,
+    manual: 4,
+  }
+  return priority[level.toLowerCase().replaceAll('_', '')] ?? 5
+}
+
+function collectIbmIssues(artifacts: ProjectIbmArtifact[]): LocatedIbmIssue[] {
+  return artifacts
+    .flatMap((artifact) => artifact.issues.map((issue) => ({ artifact, issue })))
+    .sort((left, right) => {
+      const impactDifference =
+        getIbmImpactPriority(left.issue.level) - getIbmImpactPriority(right.issue.level)
+      if (impactDifference !== 0) return impactDifference
+      const pathDifference =
+        (left.issue.sourceLocation?.file ?? left.artifact.file).localeCompare(
+          right.issue.sourceLocation?.file ?? right.artifact.file,
+        )
+      if (pathDifference !== 0) return pathDifference
+      return left.issue.ruleId.localeCompare(right.issue.ruleId)
+    })
+}
+
+function isConfirmedIbmViolation(issue: ProjectIbmIssue): boolean {
+  return issue.level.toLowerCase() === 'violation'
+}
+
+function getIbmIssueLocation(artifact: ProjectIbmArtifact, issue: ProjectIbmIssue): string {
+  if (issue.sourceLocation) {
+    return `${issue.sourceLocation.file}:${issue.sourceLocation.startLine}:${issue.sourceLocation.startColumn}`
+  }
+  return artifact.file
 }
 
 function buildProjectFileRows(
@@ -80,7 +142,67 @@ function copyText(text: string): Promise<void> {
   return navigator.clipboard.writeText(text)
 }
 
-function ProjectFixingPrompt({ report }: { report: AdvisoryReport }) {
+function ProjectFixingPrompt({
+  fixPrompt,
+  error,
+  isBusy,
+  isLoading,
+  onGetFixPrompt,
+}: {
+  fixPrompt: ProjectReportProps['fixPrompt']
+  error: string | null
+  isBusy: boolean
+  isLoading: boolean
+  onGetFixPrompt: () => void
+}) {
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
+
+  async function handleCopy() {
+    if (!fixPrompt) return
+    try {
+      await copyText(fixPrompt.prompt)
+      setCopyFeedback('Prompt copied to clipboard')
+    } catch {
+      setCopyFeedback('Failed to copy prompt')
+    }
+    window.setTimeout(() => setCopyFeedback(null), 3000)
+  }
+
+  return (
+    <section className="fixing-prompt" aria-labelledby="project-fixing-prompt-title">
+      <div className="fixing-prompt-heading">
+        <h3 id="project-fixing-prompt-title">Accessibility fix prompt</h3>
+        <div className="fixing-prompt-actions">
+          {fixPrompt && (
+            <button className="button button-secondary" type="button" onClick={handleCopy}>
+              Copy Prompt
+            </button>
+          )}
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={onGetFixPrompt}
+            disabled={isBusy || isLoading}
+          >
+            {isLoading ? 'Generating prompt…' : fixPrompt ? 'Regenerate Fix Prompt' : 'Get Fix Prompt'}
+          </button>
+        </div>
+      </div>
+      <p>This prompt is generated on request and is read-only. This application does not modify project files.</p>
+      {fixPrompt && (
+        <>
+          <p>Generated with {fixPrompt.source === 'ai' ? 'an eligible AI model' : 'the deterministic fallback'}.</p>
+          {fixPrompt.fallbackReason && <p>{fixPrompt.fallbackReason}</p>}
+          <pre className="fixing-prompt-content">{fixPrompt.prompt}</pre>
+        </>
+      )}
+      {error && <p className="error-message" role="alert">{error}</p>}
+      {copyFeedback && <p className="copy-prompt-feedback" role="status">{copyFeedback}</p>}
+    </section>
+  )
+}
+
+function ExistingProjectFixingPrompt({ report }: { report: AdvisoryReport }) {
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
 
   async function handleCopy() {
@@ -124,6 +246,14 @@ export function ProjectReport({
   isBusy,
   hasValidationError,
   headingRef,
+  analysisId,
+  aiRunRequested,
+  eligibleTargetCount,
+  onGenerateAiReport,
+  fixPrompt,
+  fixPromptError,
+  isFixPromptLoading,
+  onGetFixPrompt,
 }: ProjectReportProps) {
   const { manifest, index, ibm, ruleCoverage, candidateGroups, budget, advisoryReport } = parts
   const effectiveManifest = fallbackManifest ?? manifest
@@ -153,6 +283,9 @@ export function ProjectReport({
     ) ?? []),
   ]
   const uniqueOmissions = [...new Set(omissions)]
+  const ibmIssues = ibm ? collectIbmIssues(ibm.artifacts) : []
+  const confirmedIbmIssues = ibmIssues.filter(({ issue }) => isConfirmedIbmViolation(issue))
+  const otherIbmIssueCount = ibmIssues.length - confirmedIbmIssues.length
 
   useEffect(() => {
     document.getElementById('project-report-title')?.focus()
@@ -201,14 +334,6 @@ export function ProjectReport({
             <div><dt>Rejected</dt><dd>{effectiveManifest.counts.rejected}</dd></div>
             <div><dt>Omitted</dt><dd>{effectiveManifest.counts.omitted}</dd></div>
           </dl>
-          {ibm && (
-            <p className="project-ibm-scan-summary">
-              IBM scanned {ibm.scanCount} artifact(s); {ibm.status} project scan.
-              {ibm.scanCount > 0 && ibm.summary.total === 0
-                ? ' No IBM issues in the scanned artifacts.'
-                : ''}
-            </p>
-          )}
           {uniqueOmissions.length > 0 && (
             <div className="project-omissions">
               <h4>Omissions and incomplete coverage</h4>
@@ -246,66 +371,142 @@ export function ProjectReport({
         <h3 className="results-section-title" id="project-ibm-title">IBM Equal Access findings</h3>
         {ibm ? (
           <>
-            <p>{ibm.scanCount} artifact(s) scanned; {formatSummary(ibm.summary)}</p>
-            {ibm.artifacts.map((artifact) => (
-              <article className="project-artifact-card" key={`${artifact.id}-${artifact.inputKind}`}>
-                <h4>{artifact.id}</h4>
-                <p>
-                  {artifact.inputKind} · {artifact.file} · {artifact.shell} shell · {formatStatus(artifact.ibmStatus)}
-                  {artifact.routePath ? ` · route ${artifact.routePath}` : ''}
-                </p>
-                {artifact.inputKind === 'static-projection' && (
-                  <p className="project-static-projection-note">
-                    Static projection. This is not a browser-rendered page.
-                  </p>
-                )}
-                {artifact.ibmStatus === 'error' && artifact.error && (
-                  <p className="error-message">{artifact.error}</p>
-                )}
-                <p>{formatSummary(artifact.summary)}</p>
-                {artifact.issues.length > 0 ? (
-                  <ul className="project-issue-list">
-                    {artifact.issues.map((issue, issueIndex) => (
-                      <li key={`${issue.ruleId}-${issue.path}-${issueIndex}`}>
-                        <strong>{issue.ruleId}</strong> · {formatStatus(issue.level)}
-                        <p>{issue.message}</p>
-                        <dl>
-                          <div><dt>DOM path</dt><dd><code>{issue.path || 'Unavailable'}</code></dd></div>
-                          {issue.sourceMapping === 'available' && issue.sourceLocation ? (
-                            <div>
-                              <dt>Source location</dt>
-                              <dd><code>{issue.sourceLocation.file}:{issue.sourceLocation.startLine}</code></dd>
+            <section className="project-ibm-summary" aria-label="IBM static analysis summary">
+              <h4>IBM Static Analysis Summary</h4>
+              <dl className="project-ibm-summary-grid">
+                <div>
+                  <dt>Artifacts scanned</dt>
+                  <dd>{ibm.scanCount}</dd>
+                </div>
+                {IBM_SUMMARY_ITEMS.map(({ key, label }) => (
+                  <div key={key}>
+                    <dt>{label}</dt>
+                    <dd>{ibm.summary[key]}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p>
+                Static rules report deterministic findings only; they do not represent AI advice or a passed-check count.
+              </p>
+            </section>
+
+            <h4 className="project-subsection-title">
+              Confirmed IBM violations ({ibm.summary.violations})
+            </h4>
+            {confirmedIbmIssues.length > 0 ? (
+              <ol className="project-issue-list project-confirmed-issues">
+                {confirmedIbmIssues.map(({ artifact, issue }, issueIndex) => (
+                  <li key={`${artifact.id}-${issue.ruleId}-${issueIndex}`}>
+                    <div className="project-ibm-issue-heading">
+                      <strong>{issue.ruleId}</strong>
+                      <span className="finding-category" data-level="violation">
+                        Confirmed violation
+                      </span>
+                      <code>{getIbmIssueLocation(artifact, issue)}</code>
+                    </div>
+                    <p>{issue.message}</p>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="empty-findings">No confirmed IBM violations were reported.</p>
+            )}
+
+            <details className="project-artifact-details">
+              <summary>
+                Artifact details and other IBM results ({ibm.artifacts.length} artifacts ·{' '}
+                {otherIbmIssueCount} other findings)
+              </summary>
+              {ibm.artifacts.map((artifact) => {
+                const otherIssues = artifact.issues.filter(
+                  (issue) => !isConfirmedIbmViolation(issue),
+                )
+                return (
+                  <article
+                    className="project-artifact-card"
+                    key={`${artifact.id}-${artifact.inputKind}`}
+                  >
+                    <h4>{artifact.id}</h4>
+                    <p>
+                      {artifact.inputKind} · {artifact.file} · {artifact.shell} shell ·{' '}
+                      {formatStatus(artifact.ibmStatus)}
+                      {artifact.routePath ? ` · route ${artifact.routePath}` : ''}
+                    </p>
+                    {artifact.inputKind === 'static-projection' && (
+                      <p className="project-static-projection-note">
+                        Static projection. This is not a browser-rendered page.
+                      </p>
+                    )}
+                    {artifact.ibmStatus === 'error' && artifact.error && (
+                      <p className="error-message">{artifact.error}</p>
+                    )}
+                    {otherIssues.length > 0 ? (
+                      <ul className="project-issue-list">
+                        {otherIssues.map((issue, issueIndex) => (
+                          <li key={`${issue.ruleId}-${issue.path}-${issueIndex}`}>
+                            <div className="project-ibm-issue-heading">
+                              <strong>{issue.ruleId}</strong>
+                              <span
+                                className="finding-category"
+                                data-level={issue.level.toLowerCase()}
+                              >
+                                {formatStatus(issue.level)}
+                              </span>
+                              <code>{getIbmIssueLocation(artifact, issue)}</code>
                             </div>
-                          ) : (
-                            <div><dt>Source location</dt><dd>Source line not mapped.</dd></div>
-                          )}
-                        </dl>
-                      </li>
-                    ))}
-                  </ul>
-                ) : artifact.ibmStatus === 'scanned' ? (
-                  <p>No IBM issues were reported for this scanned artifact.</p>
-                ) : artifact.ibmStatus === 'not_scanned' ? (
-                  <p>IBM did not scan this artifact.</p>
-                ) : (
-                  <p>The IBM scan failed for this artifact.</p>
-                )}
-                {artifact.omissions.length > 0 && (
-                  <ul className="project-omission-list">
-                    {artifact.omissions.map((omission, omissionIndex) => (
-                      <li key={`${omission.file}-${omission.reason}-${omissionIndex}`}>
-                        {omission.file}{omission.line ? `:${omission.line}` : ''}: {omission.reason}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </article>
-            ))}
+                            <p>{issue.message}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : artifact.ibmStatus === 'scanned' ? (
+                      <p>No additional IBM findings for this artifact.</p>
+                    ) : null}
+                    {artifact.omissions.length > 0 && (
+                      <ul className="project-omission-list">
+                        {artifact.omissions.map((omission, omissionIndex) => (
+                          <li key={`${omission.file}-${omission.reason}-${omissionIndex}`}>
+                            {omission.file}{omission.line ? `:${omission.line}` : ''}: {omission.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </article>
+                )
+              })}
+              {ibm.skippedRoots.length > 0 && (
+                <ul className="project-omission-list">
+                  {ibm.skippedRoots.map((omission, omissionIndex) => (
+                    <li key={`${omission.file}-${omission.reason}-${omissionIndex}`}>
+                      {omission.file}{omission.line ? `:${omission.line}` : ''}: {omission.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </details>
           </>
         ) : (
           <p className="empty-findings">The IBM section could not be validated.</p>
         )}
       </section>
+
+      {analysisId && (
+        <section className="project-ai-action" aria-labelledby="project-ai-action-title">
+          <div>
+            <h3 id="project-ai-action-title">AI contextual review</h3>
+            <p>
+              {eligibleTargetCount} eligible target{eligibleTargetCount === 1 ? '' : 's'} ready for review.
+            </p>
+          </div>
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={onGenerateAiReport}
+            disabled={isBusy || aiRunRequested}
+          >
+            {aiRunRequested ? 'AI assessment requested' : 'Generate AI Assessed Report'}
+          </button>
+        </section>
+      )}
 
       <section className="project-report-section" aria-labelledby="project-models-title">
         <h3 className="results-section-title" id="project-models-title">Model advice</h3>
@@ -316,11 +517,23 @@ export function ProjectReport({
         )}
       </section>
 
+      {analysisId ? (
+        <ProjectFixingPrompt
+          fixPrompt={fixPrompt}
+          error={fixPromptError}
+          isBusy={isBusy}
+          isLoading={isFixPromptLoading}
+          onGetFixPrompt={onGetFixPrompt}
+        />
+      ) : advisoryReport ? (
+        <ExistingProjectFixingPrompt report={advisoryReport} />
+      ) : null}
+
       <section className="project-report-section" aria-labelledby="project-coverage-title">
         <h3 className="results-section-title" id="project-coverage-title">Rule coverage</h3>
         {budget && (
           <p>
-            Scheduled {budget.scheduledCount} of {budget.maxUnits} units; {budget.notAssessedCount} unit(s) not assessed due to the request budget.
+            Scheduled {budget.scheduledCount} of {budget.maxUnits} units; {budget.notAssessedCount} unit(s) not assessed under the current analysis limits or configuration.
           </p>
         )}
         {ruleCoverage ? (
@@ -375,7 +588,6 @@ export function ProjectReport({
         )}
       </section>
 
-      {advisoryReport && <ProjectFixingPrompt report={advisoryReport} />}
     </section>
   )
 }

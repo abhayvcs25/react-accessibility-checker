@@ -1,0 +1,15 @@
+ruleArchive: latest
+policies:
+  - IBM_Accessibility
+reportLevels:
+  - violation
+  - potentialviolation
+  - recommendation
+  - potentialrecommendation
+  - manual
+outputFormat:
+  - disable
+perfMetrics: false
+puppeteerArgs:
+  - --no-sandbox
+  - --disable-setuid-sandbox

@@ -48,6 +48,7 @@ export interface PreparedAssessment {
 
 export interface ScheduledAssessment {
   modelId?: CandidateModelId;
+  failoverModelIds?: readonly CandidateModelId[];
   prepare(model: EligibleModelCandidate): PreparedAssessment;
 }
 
@@ -119,6 +120,9 @@ interface SchedulerTask {
   job: JobRecord;
   estimatedInputTokens: number;
   request: ProviderRequest;
+  assessment: ScheduledAssessment;
+  failoverModelIds: readonly CandidateModelId[];
+  usedModelIds: Set<CandidateModelId>;
 }
 
 interface BudgetReservation {
@@ -410,13 +414,23 @@ class BudgetController {
       const modelMinute = this.modelReservations(model, oneMinuteAgo);
       const modelDay = this.modelReservations(model, oneDayAgo);
       const providerMinute =
-        model.providerId === 'cloudflare-workers-ai'
+        model.providerId === 'cloudflare-workers-ai' ||
+        model.providerId === 'sea-lion' ||
+        model.providerId === 'dream-prompting'
           ? this.reservations.filter(
               (reservation) =>
                 reservation.providerId === model.providerId &&
                 reservation.timestamp > oneMinuteAgo,
             )
           : modelMinute;
+      const providerDay =
+        model.providerId === 'dream-prompting'
+          ? this.reservations.filter(
+              (reservation) =>
+                reservation.providerId === model.providerId &&
+                reservation.timestamp > oneDayAgo,
+            )
+          : modelDay;
 
       const limits = model.accountLimits;
       const waits = [
@@ -483,6 +497,45 @@ class BudgetController {
           const nextUtcDay = utcDayStart + 24 * 60 * 60 * 1_000;
           waits.push(Math.max(1, nextUtcDay - currentTime));
         }
+      } else if (model.providerId === 'sea-lion') {
+        waits.push(
+          this.waitForWindow(
+            providerMinute,
+            currentTime,
+            AI_PROVIDERS['sea-lion'].publishedLimits.requestsPerMinute,
+            60_000,
+            1,
+            'providerRequestsPerMinute',
+          ),
+        );
+      } else if (model.providerId === 'dream-prompting') {
+        const limits = AI_PROVIDERS['dream-prompting'].publishedLimits;
+        waits.push(
+          this.waitForWindow(
+            providerMinute,
+            currentTime,
+            limits.requestsPerMinute,
+            60_000,
+            1,
+            'providerRequestsPerMinute',
+          ),
+          this.waitForWindow(
+            providerDay,
+            currentTime,
+            limits.requestsPerDay,
+            24 * 60 * 60 * 1_000,
+            1,
+            'providerRequestsPerDay',
+          ),
+          this.waitForWindow(
+            providerDay,
+            currentTime,
+            limits.tokensPerDay,
+            24 * 60 * 60 * 1_000,
+            tokenCount,
+            'providerTokensPerDay',
+          ),
+        );
       }
 
       const waitMs = Math.max(...waits);
@@ -635,7 +688,16 @@ export class BoundedAssessmentScheduler {
       budgetControllers.set(options.ledger, budget);
       this.budget = budget;
     }
-    for (const providerId of ['groq', 'cloudflare-workers-ai'] as const) {
+    for (const providerId of [
+      'groq',
+      'cloudflare-workers-ai',
+      'blockrun',
+      'nvidia-nim',
+      'cohere',
+      'openrouter',
+      'sea-lion',
+      'dream-prompting',
+    ] as const) {
       const adapter = options.adapters[providerId];
       if (adapter && adapter.providerId !== providerId) {
         throw new TypeError(`The ${providerId} adapter is registered under the wrong provider.`);
@@ -763,6 +825,7 @@ export class BoundedAssessmentScheduler {
         model: EligibleModelCandidate;
         prepared: PreparedAssessment;
         requestPayloadHash: string;
+        assessment: ScheduledAssessment;
       }> = [];
       for (const assessment of batchInput.assessments) {
         const assignedModels = assessment.modelId
@@ -833,6 +896,7 @@ export class BoundedAssessmentScheduler {
             model,
             prepared: item,
             requestPayloadHash: payloadHash,
+            assessment,
           });
         }
       }
@@ -865,6 +929,9 @@ export class BoundedAssessmentScheduler {
             job: created.job,
             estimatedInputTokens: item.prepared.estimatedInputTokens,
             request: item.prepared.request,
+            assessment: item.assessment,
+            failoverModelIds: item.assessment.failoverModelIds ?? [],
+            usedModelIds: new Set([item.model.modelId]),
           });
         } else {
           const result = created.job.status === 'succeeded'
@@ -896,8 +963,8 @@ export class BoundedAssessmentScheduler {
     model: EligibleModelCandidate,
     prepared: PreparedAssessment,
   ): string | null {
-    if (prepared.job.ruleIds.length !== 1) {
-      return 'Each assessment job must target exactly one rule.';
+    if (prepared.job.ruleIds.length === 0) {
+      return 'Each assessment job must target at least one rule.';
     }
     if (!areSameReferenceSet(prepared.sentEvidenceRefIds, prepared.job.evidenceRefIds)) {
       return 'The job evidence references must exactly match the dispatched context.';
@@ -1075,6 +1142,40 @@ export class BoundedAssessmentScheduler {
     });
   }
 
+  private prepareFailoverTask(
+    task: SchedulerTask,
+  ): SchedulerTask | null {
+    const eligible = getEligibleModels();
+    const nextModel = task.failoverModelIds
+      .map((modelId) => eligible.find((model) => model.modelId === modelId))
+      .find((model) => model && !task.usedModelIds.has(model.modelId));
+    if (!nextModel) return null;
+    let prepared: PreparedAssessment;
+    try {
+      prepared = task.assessment.prepare(nextModel);
+    } catch {
+      return null;
+    }
+    if (this.validatePrepared(nextModel, prepared) !== null) return null;
+    let payloadHash: string;
+    try {
+      payloadHash = requestPayloadHash(prepared.request);
+    } catch {
+      return null;
+    }
+    const created = this.options.ledger.createJob({
+      ...prepared.job,
+      batchId: task.batchId,
+      requestPayloadHash: payloadHash,
+    });
+    task.usedModelIds.add(nextModel.modelId);
+    task.model = nextModel;
+    task.job = created.job;
+    task.estimatedInputTokens = prepared.estimatedInputTokens;
+    task.request = prepared.request;
+    return task;
+  }
+
   private async dispatchTask(
     task: SchedulerTask,
     externalSignal?: AbortSignal,
@@ -1095,6 +1196,17 @@ export class BoundedAssessmentScheduler {
     }
 
     for (let attemptNumber = 1; attemptNumber <= this.maxAttempts; attemptNumber += 1) {
+      if (attemptNumber > 1 && task.failoverModelIds.length > 0) {
+        const failover = this.prepareFailoverTask(task);
+        if (!failover) {
+          return toOutcome(
+            task.batchId,
+            this.options.ledger.getJob(task.job.jobId) ?? task.job,
+            'maximum_distinct_models_reached',
+          );
+        }
+        job = task.job;
+      }
       if (externalSignal?.aborted) {
         job = this.options.ledger.getJob(job.jobId) ?? job;
         return toOutcome(task.batchId, job, 'cancelled_before_dispatch');
@@ -1256,6 +1368,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'not_run',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
       clearInterval(renewInterval);
@@ -1289,6 +1405,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'invalid',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
       if (completion.status === 'incomplete') {
@@ -1310,6 +1430,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'invalid',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
 
@@ -1335,6 +1459,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'invalid',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
 
@@ -1360,6 +1488,10 @@ export class BoundedAssessmentScheduler {
             validationStatus: 'invalid',
           },
         );
+        if (attemptNumber < this.maxAttempts) {
+          job = updated;
+          continue;
+        }
         return toOutcome(task.batchId, updated);
       }
       const updated = this.options.ledger.completeAttempt(

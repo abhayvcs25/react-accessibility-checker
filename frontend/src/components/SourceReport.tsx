@@ -52,7 +52,9 @@ export function SourceReport({ sourceReport }: SourceReportProps) {
             <tr>
               <th scope="col">Rule ID</th>
               <th scope="col">Single-file status</th>
-              <th scope="col">Targets / scheduled units</th>
+              <th scope="col">Targets / eligible</th>
+              <th scope="col">Withheld targets</th>
+              <th scope="col">Withheld reasons</th>
               <th scope="col">Unavailable prerequisites</th>
             </tr>
           </thead>
@@ -66,6 +68,8 @@ export function SourceReport({ sourceReport }: SourceReportProps) {
                     : 'Deferred (requires project/browser/image/runtime)'}
                 </td>
                 <td>{rule.applicableTargetCount} / {rule.scheduledUnitCount}</td>
+                <td>{rule.withheldTargetCount}</td>
+                <td>{rule.withheldReasons.join('; ') || 'None'}</td>
                 <td>{rule.unavailablePrerequisites.join('; ') || 'None'}</td>
               </tr>
             ))}

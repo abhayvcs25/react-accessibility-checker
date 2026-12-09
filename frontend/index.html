@@ -7,7 +7,8 @@
     <title>React Accessibility Checker</title>
   </head>
   <body>
-    <div id="root"></div>
+    <a href="#main-content" class="skip-link">Skip to main content</a>
+    <div id="root" tabIndex="-1" aria-label="Main content"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
