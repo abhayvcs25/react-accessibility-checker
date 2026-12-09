@@ -346,6 +346,7 @@ export type ProjectAnalyzeResponseParts = Partial<ProjectAnalyzeResponse>
 export type DistributedAnalysisStatus = {
   analysisId: string
   status: 'accepted' | 'in_progress' | 'succeeded' | 'partial' | 'failed' | 'cancelled'
+  aiRunRequested: boolean
   phase: 'ibm' | 'ai' | 'completed' | 'failed'
   counts: {
     ibm: {

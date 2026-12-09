@@ -7,6 +7,7 @@ import { ValidationError, AppError } from '../errors.js';
 export interface ParsedProjectMultipart {
   parts: ParsedPart[];
   projectLabel: string | null;
+  runAi: boolean;
 }
 
 function isMultipart(req: Request): boolean {
@@ -82,6 +83,7 @@ export function parseProjectMultipart(
     const parts: ParsedPart[] = [];
     const filePromises: Promise<void>[] = [];
     let projectLabel: string | null = null;
+    let runAi = false;
     let requestMalformed = false;
     let malformedReason = '';
     let transportTooLarge = false;
@@ -141,6 +143,13 @@ export function parseProjectMultipart(
     busboyInstance.on('field', (fieldname: string, value: string) => {
       if (fieldname === 'projectLabel' && typeof value === 'string') {
         projectLabel = value.trim();
+      } else if (fieldname === 'runAi') {
+        if (value === 'true') {
+          runAi = true;
+        } else if (value !== 'false') {
+          requestMalformed = true;
+          malformedReason = 'invalid-run-ai';
+        }
       } else if (fieldname === 'relativePath' && typeof value === 'string') {
         pendingRelativePath = value.trim();
       }
@@ -193,7 +202,7 @@ export function parseProjectMultipart(
         }
       }
 
-      resolve({ parts, projectLabel });
+      resolve({ parts, projectLabel, runAi });
     });
 
     req.pipe(busboyInstance);

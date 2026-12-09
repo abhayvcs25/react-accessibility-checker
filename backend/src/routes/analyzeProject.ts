@@ -20,7 +20,7 @@ export function createAnalyzeProjectRouter(
       const parsed = await parseProjectMultipart(req, res, next, 'analyze-project');
       if (!parsed) return;
 
-      const { parts, projectLabel } = parsed;
+      const { parts, projectLabel, runAi } = parsed;
 
       console.log(
         `[analyze-project] Received project analysis request: ${parts.length} files (label: ${projectLabel ?? 'none'})`,
@@ -36,6 +36,7 @@ export function createAnalyzeProjectRouter(
         const { analysisId } = await options.distributedAnalysis.accept(
           parts,
           projectLabel,
+          runAi,
         );
         res.status(202).json({
           analysisId,

@@ -132,6 +132,7 @@ describe('project analysis flow', () => {
     expect(screen.getByRole('heading', { name: 'IBM Static Analysis Summary' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Model advice' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'AI Contextual Review Summary' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Project fixing prompt' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Rule coverage' })).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock.mock.calls[0]?.[0]).toBe('http://localhost:3001/api/analyze-project')
@@ -150,6 +151,7 @@ describe('project analysis flow', () => {
       const status = {
         analysisId: 'analysis-2',
         status: 'partial',
+        aiRunRequested: false,
         phase: 'completed',
         counts: {
           ibm: { total: 2, queued: 0, running: 0, completed: 1, failed: 1, skipped: 0 },
@@ -225,6 +227,7 @@ describe('project analysis flow', () => {
             json: async () => ({
               analysisId: 'analysis-bad',
               status: 'succeeded',
+              aiRunRequested: false,
               phase: 'completed',
               counts: {
                 ibm: { total: 0, queued: 0, running: 0, completed: 0, failed: 0, skipped: 0 },
@@ -285,6 +288,7 @@ describe('project analysis flow', () => {
           json: async () => ({
             analysisId: 'analysis-empty',
             status: 'succeeded',
+            aiRunRequested: false,
             phase: 'completed',
             counts: {
               ibm: { total: 1, queued: 0, running: 0, completed: 1, failed: 0, skipped: 0 },
@@ -322,5 +326,117 @@ describe('project analysis flow', () => {
     expect(await screen.findByRole('heading', { name: 'Project analysis report' })).toBeInTheDocument()
     expect(screen.getByText(/Targets: 0 extracted; 0 eligible; 0 completed; 0 not queued/)).toBeInTheDocument()
     expect(screen.getByText('No jobs were queued.')).toBeInTheDocument()
+  })
+
+  it('starts AI review on demand and fetches a fix prompt', async () => {
+    const accepted = {
+      analysisId: 'analysis-staged',
+      statusUrl: '/api/analyses/analysis-staged/status',
+      reportUrl: '/api/analyses/analysis-staged/report',
+    }
+    const status = (aiRunRequested: boolean) => ({
+      analysisId: accepted.analysisId,
+      status: 'succeeded',
+      aiRunRequested,
+      phase: 'completed',
+      counts: {
+        ibm: { total: 1, queued: 0, running: 0, completed: 1, failed: 0, skipped: 0 },
+        ai: { total: 0, queued: 0, running: 0, completed: 0, failed: 0, insufficientContext: 0 },
+      },
+      targets: {
+        extracted: 4,
+        eligible: 3,
+        completed: 0,
+        skipped: 0,
+        insufficientContext: 0,
+        technicallyFailed: 0,
+        ceiling: 100,
+      },
+      createdAt: 1,
+      updatedAt: 2,
+      completedAt: 2,
+    })
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith('/api/analyze-project')) {
+        return Promise.resolve({
+          ok: true,
+          status: 202,
+          json: async () => accepted,
+        })
+      }
+      if (url.endsWith('/run-ai')) {
+        return Promise.resolve({
+          ok: true,
+          status: 202,
+          json: async () => ({
+            analysisId: accepted.analysisId,
+            status: status(true),
+            message: 'AI contextual assessment has been requested.',
+          }),
+        })
+      }
+      if (url.endsWith('/fix-prompt')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            analysisId: accepted.analysisId,
+            prompt: 'Fix the labeled control in demo/src/App.tsx:12.',
+            source: 'deterministic',
+          }),
+        })
+      }
+      if (url.endsWith('/status')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => status(url.includes('/run-ai') || fetchMock.mock.calls.some(
+            ([calledUrl, calledOptions]) =>
+              String(calledUrl).endsWith('/run-ai') && calledOptions?.method === 'POST',
+          )),
+        })
+      }
+      if (String(url).endsWith('/report')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => projectResponse(),
+        })
+      }
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'Not found' }) })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<App />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'React Project (folder)' }))
+    const folderInput = await screen.findByLabelText('React project folder')
+    const file = new File(['export const App = () => <main />'], 'App.tsx', {
+      type: 'text/plain',
+    })
+    Object.defineProperty(file, 'webkitRelativePath', { value: 'demo/src/App.tsx' })
+    fireEvent.change(folderInput, { target: { files: [file] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Analyze project' }))
+
+    expect(await screen.findByRole('button', { name: 'Generate AI Assessed Report' })).toBeEnabled()
+    expect(screen.getByText('3 eligible targets ready for review.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Generate AI Assessed Report' }))
+    expect(await screen.findByRole('button', { name: 'AI assessment requested' })).toBeDisabled()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Get Fix Prompt' }))
+    expect(await screen.findByText('Fix the labeled control in demo/src/App.tsx:12.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy Prompt' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Regenerate Fix Prompt' })).toBeInTheDocument()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:3001/api/analyses/analysis-staged/run-ai',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:3001/api/analyses/analysis-staged/fix-prompt',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(fetchMock.mock.calls.some(([, options]) =>
+      options?.body instanceof FormData && options.body.get('runAi') === 'false',
+    )).toBe(true)
   })
 })

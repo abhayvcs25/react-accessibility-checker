@@ -249,6 +249,7 @@ describe('distributed target scale fixtures', () => {
         const { analysisId } = await coordinator.accept(
           makeProject(targetCount),
           'phase9-mock-scale',
+          true,
         );
         const queuedStatus = await coordinator.getStatus(analysisId);
         expect(queuedIbm).toHaveLength(3);
@@ -521,7 +522,11 @@ describe('distributed target scale fixtures', () => {
     });
 
     try {
-      const { analysisId } = await coordinator.accept(makeProject(1), 'phase9-poll-race');
+      const { analysisId } = await coordinator.accept(
+        makeProject(1),
+        'phase9-poll-race',
+        true,
+      );
       const jobs = [...queuedIbm];
       let finalResult: Promise<void> | undefined;
       for (const [index, job] of jobs.entries()) {

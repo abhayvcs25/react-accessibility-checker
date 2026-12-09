@@ -111,6 +111,14 @@ function App() {
   const [projectReportParts, setProjectReportParts] = useState<ProjectAnalyzeResponseParts | null>(null)
   const [projectReportError, setProjectReportError] = useState<string | null>(null)
   const [distributedStatus, setDistributedStatus] = useState<DistributedAnalysisStatus | null>(null)
+  const [projectAnalysis, setProjectAnalysis] = useState<AcceptedDistributedAnalysis | null>(null)
+  const [fixPrompt, setFixPrompt] = useState<{
+    prompt: string
+    source: 'ai' | 'deterministic'
+    fallbackReason?: string
+  } | null>(null)
+  const [fixPromptError, setFixPromptError] = useState<string | null>(null)
+  const [isFixPromptLoading, setIsFixPromptLoading] = useState(false)
   const [selectedProjectFiles, setSelectedProjectFiles] = useState<File[]>([])
   const [projectLabel, setProjectLabel] = useState<string | null>(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -132,6 +140,9 @@ function App() {
     setProjectReportParts(null)
     setProjectReportError(null)
     setDistributedStatus(null)
+    setProjectAnalysis(null)
+    setFixPrompt(null)
+    setFixPromptError(null)
     setSelectedProjectFiles([])
     setProjectLabel(null)
     setAnalysisCancelled(false)
@@ -147,6 +158,9 @@ function App() {
       setProjectReportParts(null)
       setProjectReportError(null)
       setDistributedStatus(null)
+      setProjectAnalysis(null)
+      setFixPrompt(null)
+      setFixPromptError(null)
       setAnalysisError(null)
       setAnalysisCancelled(false)
     }
@@ -165,6 +179,9 @@ function App() {
     setProjectReportParts(null)
     setProjectReportError(null)
     setDistributedStatus(null)
+    setProjectAnalysis(null)
+    setFixPrompt(null)
+    setFixPromptError(null)
     setSelectedProjectFiles([])
     setProjectLabel(null)
     setAnalysisCancelled(false)
@@ -335,9 +352,13 @@ function App() {
     setProjectReportError(null)
     setProjectReportParts(null)
     setDistributedStatus(null)
+    setProjectAnalysis(null)
+    setFixPrompt(null)
+    setFixPromptError(null)
 
     try {
       const formData = new FormData()
+      formData.append('runAi', 'false')
       if (projectLabel) {
         formData.append('projectLabel', projectLabel)
       }
@@ -389,6 +410,7 @@ function App() {
           return
         }
         distributed = true
+        setProjectAnalysis(accepted)
         finalPayload = await pollDistributedAnalysis(accepted, controller.signal)
       } else if (!response.ok) {
         setAnalysisError(await responseError(response, payload))
@@ -434,6 +456,130 @@ function App() {
       }
       analysisInFlight.current = false
       setIsAnalyzing(false)
+    }
+  }
+
+  async function handleGenerateAiReport() {
+    const accepted = projectAnalysis
+    if (!accepted || analysisInFlight.current) return
+
+    const currentReadId = readId.current
+    analysisController.current?.abort()
+    const controller = new AbortController()
+    analysisController.current = controller
+    analysisInFlight.current = true
+    setIsAnalyzing(true)
+    setAnalysisCancelled(false)
+    setAnalysisError(null)
+    setProjectReportError(null)
+    setFixPrompt(null)
+    setFixPromptError(null)
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/analyses/${encodeURIComponent(accepted.analysisId)}/run-ai`,
+        { method: 'POST', signal: controller.signal },
+      )
+      let payload: unknown
+      try {
+        payload = await response.json()
+      } catch {
+        payload = undefined
+      }
+      if (currentReadId !== readId.current) return
+      if (!response.ok) {
+        setAnalysisError(await responseError(response, payload))
+        return
+      }
+      if (isRecord(payload) && 'status' in payload) {
+        const status = parseDistributedAnalysisStatus(payload.status)
+        if (status) setDistributedStatus(status)
+      }
+      const finalPayload = await pollDistributedAnalysis(accepted, controller.signal)
+      if (currentReadId !== readId.current) return
+      const parsed = parseProjectAnalyzeResponse(finalPayload)
+      if (!parsed.complete) {
+        setProjectReportError(
+          `The final distributed report is incomplete and cannot be treated as complete. ${parsed.errors.join(' ')}`,
+        )
+        return
+      }
+      setProjectReportParts(parsed.parts)
+      if (parsed.parts.manifest) {
+        setProjectManifest((current) =>
+          mergeProjectManifests(current, parsed.parts.manifest!),
+        )
+      }
+      if (parsed.parts.index) setProjectIndex(parsed.parts.index)
+    } catch (error) {
+      if (controller.signal.aborted) {
+        if (currentReadId === readId.current) setAnalysisCancelled(true)
+      } else if (currentReadId === readId.current) {
+        setAnalysisError(
+          error instanceof TypeError
+            ? 'Could not reach the analysis backend at localhost:3001. Make sure it is running, then try again.'
+            : error instanceof Error
+              ? error.message
+              : 'The AI contextual report could not be completed.',
+        )
+      }
+    } finally {
+      if (analysisController.current === controller) {
+        analysisController.current = null
+      }
+      analysisInFlight.current = false
+      setIsAnalyzing(false)
+    }
+  }
+
+  async function handleGetFixPrompt() {
+    if (!projectAnalysis || isFixPromptLoading) return
+    const currentReadId = readId.current
+    setIsFixPromptLoading(true)
+    setFixPromptError(null)
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/analyses/${encodeURIComponent(projectAnalysis.analysisId)}/fix-prompt`,
+        { method: 'POST' },
+      )
+      let payload: unknown
+      try {
+        payload = await response.json()
+      } catch {
+        payload = undefined
+      }
+      if (currentReadId !== readId.current) return
+      if (!response.ok) {
+        setFixPromptError(await responseError(response, payload))
+        return
+      }
+      if (
+        !isRecord(payload) ||
+        typeof payload.prompt !== 'string' ||
+        (payload.source !== 'ai' && payload.source !== 'deterministic') ||
+        (payload.fallbackReason !== undefined && typeof payload.fallbackReason !== 'string')
+      ) {
+        setFixPromptError('The backend returned an invalid fix prompt.')
+        return
+      }
+      setFixPrompt({
+        prompt: payload.prompt,
+        source: payload.source,
+        ...(typeof payload.fallbackReason === 'string'
+          ? { fallbackReason: payload.fallbackReason }
+          : {}),
+      })
+    } catch (error) {
+      if (currentReadId !== readId.current) return
+      setFixPromptError(
+        error instanceof TypeError
+          ? 'Could not reach the analysis backend at localhost:3001.'
+          : error instanceof Error
+            ? error.message
+            : 'The fix prompt could not be generated.',
+      )
+    } finally {
+      setIsFixPromptLoading(false)
     }
   }
 
@@ -503,7 +649,7 @@ function App() {
               ? 'File selection and preview stay in your browser. When you choose to analyze, the HTML contents are sent to the local analysis backend at localhost:3001.'
               : mode === 'react'
                 ? 'Static AST-based accessibility analysis for one React source file. Source is read in your browser; when you click Analyze, bounded excerpts are assessed by the local backend and configured AI models. IBM Equal Access is not run for source input.'
-                : 'Select a React project folder. The folder structure is indexed locally. File contents are sent to the backend only when you start analysis. Eligible HTML projections go to the local IBM checker; bounded evidence excerpts go to configured AI models. Secrets and dependencies are filtered out.'}
+                : 'Select a React project folder. The folder structure is indexed locally. File contents are sent to the backend only when you start analysis. IBM static analysis runs first; bounded evidence excerpts are sent to configured AI models only if you choose Generate AI Assessed Report. Secrets and dependencies are filtered out.'}
           </p>
         </div>
 
@@ -554,6 +700,9 @@ function App() {
                   setProjectReportParts(null)
                   setProjectReportError(null)
                   setDistributedStatus(null)
+                  setProjectAnalysis(null)
+                  setFixPrompt(null)
+                  setFixPromptError(null)
                 }}
                 selectedProjectFiles={selectedProjectFiles}
                 setSelectedProjectFiles={setSelectedProjectFiles}
@@ -571,7 +720,7 @@ function App() {
             )}
 
             <p className="analysis-note">
-              Folder selection stays in your browser until you choose Analyze project. Local mode keeps its synchronous report flow; distributed mode queues artifact-level IBM work and reports progress from persisted job states. Short, rule-specific evidence excerpts may be sent to configured external model providers. This application does not modify your project.
+              Folder selection stays in your browser until you choose Analyze project. IBM static analysis runs first; AI contextual review is a separate, optional action. Short, rule-specific evidence excerpts are sent to configured external model providers only after you choose Generate AI Assessed Report. This application does not modify your project.
             </p>
             {distributedStatus && (
               <section
@@ -642,6 +791,14 @@ function App() {
                 isBusy={isAnalyzing}
                 hasValidationError={projectReportError !== null}
                 headingRef={projectReportHeadingRef}
+                analysisId={projectAnalysis?.analysisId ?? null}
+                aiRunRequested={distributedStatus?.aiRunRequested ?? false}
+                eligibleTargetCount={distributedStatus?.targets.eligible ?? 0}
+                onGenerateAiReport={handleGenerateAiReport}
+                fixPrompt={fixPrompt}
+                fixPromptError={fixPromptError}
+                isFixPromptLoading={isFixPromptLoading}
+                onGetFixPrompt={handleGetFixPrompt}
               />
             </Suspense>
           )}

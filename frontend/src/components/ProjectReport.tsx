@@ -15,6 +15,18 @@ interface ProjectReportProps {
   isBusy: boolean
   hasValidationError: boolean
   headingRef: Ref<HTMLHeadingElement>
+  analysisId: string | null
+  aiRunRequested: boolean
+  eligibleTargetCount: number
+  onGenerateAiReport: () => void
+  fixPrompt: {
+    prompt: string
+    source: 'ai' | 'deterministic'
+    fallbackReason?: string
+  } | null
+  fixPromptError: string | null
+  isFixPromptLoading: boolean
+  onGetFixPrompt: () => void
 }
 
 type ProjectFileRow = {
@@ -130,7 +142,67 @@ function copyText(text: string): Promise<void> {
   return navigator.clipboard.writeText(text)
 }
 
-function ProjectFixingPrompt({ report }: { report: AdvisoryReport }) {
+function ProjectFixingPrompt({
+  fixPrompt,
+  error,
+  isBusy,
+  isLoading,
+  onGetFixPrompt,
+}: {
+  fixPrompt: ProjectReportProps['fixPrompt']
+  error: string | null
+  isBusy: boolean
+  isLoading: boolean
+  onGetFixPrompt: () => void
+}) {
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
+
+  async function handleCopy() {
+    if (!fixPrompt) return
+    try {
+      await copyText(fixPrompt.prompt)
+      setCopyFeedback('Prompt copied to clipboard')
+    } catch {
+      setCopyFeedback('Failed to copy prompt')
+    }
+    window.setTimeout(() => setCopyFeedback(null), 3000)
+  }
+
+  return (
+    <section className="fixing-prompt" aria-labelledby="project-fixing-prompt-title">
+      <div className="fixing-prompt-heading">
+        <h3 id="project-fixing-prompt-title">Accessibility fix prompt</h3>
+        <div className="fixing-prompt-actions">
+          {fixPrompt && (
+            <button className="button button-secondary" type="button" onClick={handleCopy}>
+              Copy Prompt
+            </button>
+          )}
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={onGetFixPrompt}
+            disabled={isBusy || isLoading}
+          >
+            {isLoading ? 'Generating prompt…' : fixPrompt ? 'Regenerate Fix Prompt' : 'Get Fix Prompt'}
+          </button>
+        </div>
+      </div>
+      <p>This prompt is generated on request and is read-only. This application does not modify project files.</p>
+      {fixPrompt && (
+        <>
+          <p>Generated with {fixPrompt.source === 'ai' ? 'an eligible AI model' : 'the deterministic fallback'}.</p>
+          {fixPrompt.fallbackReason && <p>{fixPrompt.fallbackReason}</p>}
+          <pre className="fixing-prompt-content">{fixPrompt.prompt}</pre>
+        </>
+      )}
+      {error && <p className="error-message" role="alert">{error}</p>}
+      {copyFeedback && <p className="copy-prompt-feedback" role="status">{copyFeedback}</p>}
+    </section>
+  )
+}
+
+function ExistingProjectFixingPrompt({ report }: { report: AdvisoryReport }) {
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
 
   async function handleCopy() {
@@ -174,6 +246,14 @@ export function ProjectReport({
   isBusy,
   hasValidationError,
   headingRef,
+  analysisId,
+  aiRunRequested,
+  eligibleTargetCount,
+  onGenerateAiReport,
+  fixPrompt,
+  fixPromptError,
+  isFixPromptLoading,
+  onGetFixPrompt,
 }: ProjectReportProps) {
   const { manifest, index, ibm, ruleCoverage, candidateGroups, budget, advisoryReport } = parts
   const effectiveManifest = fallbackManifest ?? manifest
@@ -409,6 +489,25 @@ export function ProjectReport({
         )}
       </section>
 
+      {analysisId && (
+        <section className="project-ai-action" aria-labelledby="project-ai-action-title">
+          <div>
+            <h3 id="project-ai-action-title">AI contextual review</h3>
+            <p>
+              {eligibleTargetCount} eligible target{eligibleTargetCount === 1 ? '' : 's'} ready for review.
+            </p>
+          </div>
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={onGenerateAiReport}
+            disabled={isBusy || aiRunRequested}
+          >
+            {aiRunRequested ? 'AI assessment requested' : 'Generate AI Assessed Report'}
+          </button>
+        </section>
+      )}
+
       <section className="project-report-section" aria-labelledby="project-models-title">
         <h3 className="results-section-title" id="project-models-title">Model advice</h3>
         {advisoryReport ? (
@@ -417,6 +516,18 @@ export function ProjectReport({
           <p className="empty-findings">The advisory model section could not be validated.</p>
         )}
       </section>
+
+      {analysisId ? (
+        <ProjectFixingPrompt
+          fixPrompt={fixPrompt}
+          error={fixPromptError}
+          isBusy={isBusy}
+          isLoading={isFixPromptLoading}
+          onGetFixPrompt={onGetFixPrompt}
+        />
+      ) : advisoryReport ? (
+        <ExistingProjectFixingPrompt report={advisoryReport} />
+      ) : null}
 
       <section className="project-report-section" aria-labelledby="project-coverage-title">
         <h3 className="results-section-title" id="project-coverage-title">Rule coverage</h3>
@@ -477,7 +588,6 @@ export function ProjectReport({
         )}
       </section>
 
-      {advisoryReport && <ProjectFixingPrompt report={advisoryReport} />}
     </section>
   )
 }

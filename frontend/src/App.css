@@ -925,11 +925,17 @@
   border-top: 1px solid var(--design-color-border);
 }
 
-.fixing-prompt-heading h4 {
+.fixing-prompt-heading h3 {
   margin: 0;
   color: var(--design-color-ink);
   font-size: 15px;
   font-weight: 800;
+}
+
+.fixing-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--design-space-2);
 }
 
 .fixing-prompt > p {
@@ -1529,6 +1535,32 @@
   min-width: 0;
   padding-top: var(--design-space-4);
   border-top: 1px solid var(--design-color-border);
+}
+
+.project-ai-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--design-space-4);
+  margin: var(--design-space-4) 0;
+  padding: var(--design-space-4);
+  border: var(--design-border-width) solid var(--design-color-border);
+  background: var(--design-color-accent);
+  box-shadow: var(--design-shadow-hard);
+}
+
+.project-ai-action h3 {
+  margin: 0;
+  color: var(--design-color-ink);
+  font-size: 15px;
+  font-weight: 850;
+}
+
+.project-ai-action p {
+  margin: var(--design-space-1) 0 0;
+  color: var(--design-color-ink);
+  font-size: 12px;
 }
 
 .project-report-section > .results-section-title {

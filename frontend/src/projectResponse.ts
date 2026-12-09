@@ -51,9 +51,13 @@ export function parseDistributedAnalysisStatus(
   const phases = ['ibm', 'ai', 'completed', 'failed']
   const counts = value.counts
   const targets = value.targets
+  const aiRunRequested = value.aiRunRequested === undefined
+    ? false
+    : value.aiRunRequested
   if (
     !statuses.includes(String(value.status)) ||
     !phases.includes(String(value.phase)) ||
+    typeof aiRunRequested !== 'boolean' ||
     !isRecord(counts) ||
     !isRecord(counts.ibm) ||
     !isRecord(counts.ai) ||
@@ -83,7 +87,7 @@ export function parseDistributedAnalysisStatus(
   ) {
     return null
   }
-  return value as unknown as DistributedAnalysisStatus
+  return { ...value, aiRunRequested } as unknown as DistributedAnalysisStatus
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
